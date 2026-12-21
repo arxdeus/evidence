@@ -13,10 +13,28 @@ part 'package:evidence/src/composite_fact.dart';
 part 'package:evidence/src/derived_fact.dart';
 part 'package:evidence/src/runtime.dart';
 
+// One word per fact, including the rule-only flags. Dirty and queued are
+// independent: a read inside a batch can refresh a still-queued rule.
+extension type const _FactState(int value) {
+  static const disposed = 1 << 0;
+  static const redacted = 1 << 1;
+  static const unregistered = 1 << 2;
+  static const dirty = 1 << 3;
+  static const force = 1 << 4;
+  static const evaluating = 1 << 5;
+  static const queued = 1 << 6;
+  static const keepAlive = 1 << 7;
+
+  bool has(int flags) => value & flags == flags;
+  _FactState withFlags(int flags) => _FactState(value | flags);
+  _FactState without(int flags) => _FactState(value & ~flags);
+}
+
 /// A read-only view of a value. Only [MutableFact] allows writes.
 /// Reading [value] inside a rule automatically registers a dependency.
 sealed class Fact<T> implements ValueListenable<T>, EvidenceDescribable {
-  Fact._(this.label, this.description, this.redactFromTrace, this._equality);
+  Fact._(this.label, this.description, bool redactFromTrace, this._equality)
+    : _state = _FactState(redactFromTrace ? _FactState.redacted : 0);
 
   /// Creates a mutable source without wrapping a separate store.
   static MutableFact<T> source<T>(
@@ -125,11 +143,12 @@ sealed class Fact<T> implements ValueListenable<T>, EvidenceDescribable {
   final String? description;
 
   /// Whether to omit the value from traces and explanations.
-  final bool redactFromTrace;
+  bool get redactFromTrace => _state.has(_FactState.redacted);
   final bool Function(T, T)? _equality;
   late T _value;
   int _revision = 0;
-  bool _disposed = false;
+  _FactState _state;
+  bool get _disposed => _state.has(_FactState.disposed);
   List<void Function()>? _listeners;
   Set<_Rule<Object?>>? _dependents;
   _Publication<T>? _pending;
@@ -162,7 +181,7 @@ sealed class Fact<T> implements ValueListenable<T>, EvidenceDescribable {
 
   bool get _live => hasListeners;
   bool get _initialized => true;
-  bool get _register => true;
+  bool get _register => !_state.has(_FactState.unregistered);
   List<FactDependencyRef> get _dependencies => const [];
   List<EvidenceCondition> get _conditions => const [];
   String? get _missingLabel => null;
@@ -255,7 +274,7 @@ sealed class Fact<T> implements ValueListenable<T>, EvidenceDescribable {
   /// Releases resources. Calling this again is safe.
   void dispose() {
     if (_disposed) return;
-    _disposed = true;
+    _state = _state.withFlags(_FactState.disposed);
     _listeners = null;
     _pending = null;
     _dependents = null;

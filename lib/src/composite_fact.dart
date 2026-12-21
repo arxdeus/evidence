@@ -68,7 +68,7 @@ final class CompositeFact<T> extends _Rule<T> {
     } on Object {
       _items.remove(ground);
       ground.rule?.dispose();
-      _force = _dirty = true;
+      _state = _state.withFlags(_FactState.force | _FactState.dirty);
       rethrow;
     }
     return () {
@@ -84,7 +84,7 @@ final class CompositeFact<T> extends _Rule<T> {
   }
 
   void _changed() {
-    _force = true;
+    _state = _state.withFlags(_FactState.force);
     _invalidate();
     _flush();
   }

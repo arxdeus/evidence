@@ -54,7 +54,8 @@ void _flush() {
     while (_invalid.isNotEmpty || _publications.isNotEmpty) {
       try {
         if (_invalid.isNotEmpty) {
-          final next = _invalid.removeFirst().._queued = false;
+          final next = _invalid.removeFirst();
+          next._state = next._state.without(_FactState.queued);
           if (next._live && !next._disposed) next._refresh();
         } else {
           _publications.removeFirst().deliver();

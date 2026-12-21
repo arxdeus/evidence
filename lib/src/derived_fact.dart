@@ -120,19 +120,17 @@ sealed class _Rule<T> extends Fact<T> {
     super.description,
     super.redactFromTrace,
     super._equality,
-  ) : super._();
+  ) : super._() {
+    _state = _state.withFlags(_FactState.dirty | _FactState.force);
+  }
 
   FactReader? _last;
   int _checkedIn = -1;
-  bool _dirty = true;
-  bool _force = true;
-  bool _evaluating = false;
-  bool _queued = false;
-  bool _keep = false;
+  bool get _dirty => _state.has(_FactState.dirty);
   @override
   bool get _initialized => _revision != 0;
   @override
-  bool get _live => _keep || hasListeners;
+  bool get _live => _state.has(_FactState.keepAlive) || hasListeners;
   @override
   List<FactDependencyRef> get _dependencies => _last?._refs ?? const [];
   @override
@@ -144,9 +142,9 @@ sealed class _Rule<T> extends Fact<T> {
 
   @override
   void keepAlive() {
-    if (_disposed || _keep) return;
+    if (_disposed || _state.has(_FactState.keepAlive)) return;
     if (!_live) _activate();
-    _keep = true;
+    _state = _state.withFlags(_FactState.keepAlive);
   }
 
   @override
@@ -159,20 +157,20 @@ sealed class _Rule<T> extends Fact<T> {
   void _deactivate() {
     _sync(_last, null);
     _last = null;
-    _dirty = _force = true;
+    _state = _state.withFlags(_FactState.dirty | _FactState.force);
   }
 
   void _externalChanged() {
-    _force = true;
+    _state = _state.withFlags(_FactState.force);
     _invalidate();
     _flush();
   }
 
   void _invalidate() {
-    if (_disposed || (_dirty && _queued)) return;
-    _dirty = true;
-    if (_live && !_queued) {
-      _queued = true;
+    if (_disposed || _state.has(_FactState.dirty | _FactState.queued)) return;
+    _state = _state.withFlags(_FactState.dirty);
+    if (_live && !_state.has(_FactState.queued)) {
+      _state = _state.withFlags(_FactState.queued);
       _invalid.addLast(this);
     }
     final targets = _dependents;
@@ -185,7 +183,7 @@ sealed class _Rule<T> extends Fact<T> {
 
   bool _inputsChanged() {
     final last = _last;
-    if (_force || last == null) return true;
+    if (_state.has(_FactState.force) || last == null) return true;
     final inputs = last._many;
     if (inputs == null) {
       if (last._first case Fact<Object?> fact) {
@@ -212,7 +210,7 @@ sealed class _Rule<T> extends Fact<T> {
       return;
     }
     if (!_dirty && _live) return;
-    if (_evaluating) throw CyclicDerivationError(label);
+    if (_state.has(_FactState.evaluating)) throw CyclicDerivationError(label);
     final startWalk = !_walking && !_live;
     if (startWalk) {
       _walking = true;
@@ -220,7 +218,7 @@ sealed class _Rule<T> extends Fact<T> {
     } else if (_walking && !_dirty && _checkedIn == _walk) {
       return;
     }
-    _evaluating = true;
+    _state = _state.withFlags(_FactState.evaluating);
     final previous = _reader;
     try {
       if (_inputsChanged()) {
@@ -236,12 +234,12 @@ sealed class _Rule<T> extends Fact<T> {
           _accept(result);
         }
       }
-      _dirty = _force = false;
+      _state = _state.without(_FactState.dirty | _FactState.force);
       if (_walking) _checkedIn = _walk;
     } finally {
       if (startWalk) _walking = false;
       _reader = previous;
-      _evaluating = false;
+      _state = _state.without(_FactState.evaluating);
     }
   }
 
@@ -277,7 +275,7 @@ sealed class _Rule<T> extends Fact<T> {
     if (_disposed) return;
     if (_live) _deactivate();
     _last = null;
-    _keep = false;
+    _state = _state.without(_FactState.keepAlive);
     super.dispose();
   }
 }
@@ -293,15 +291,13 @@ final class DerivedFact<T> extends _Rule<T> {
     T Function()? missing,
     bool register = true,
   }) : _missing = missing,
-       _register = register,
        super._() {
+    if (!register) _state = _state.withFlags(_FactState.unregistered);
     _initDiagnostics();
   }
 
   final T Function(FactReader) _compute;
   final T Function()? _missing;
-  @override
-  final bool _register;
   @override
   bool get isDerived => true;
 
