@@ -12,11 +12,20 @@ final class MissingFactSignal implements Exception {
   String toString() => 'MissingFactSignal($label)';
 }
 
+// Only full, unredacted evaluations need explanation storage.
+final class _Explanation {
+  List<FactDependencyRef>? refs;
+  List<EvidenceCondition>? checks;
+}
+
 /// Tracks dependencies and conditions for one evaluation. Do not reuse it.
 final class FactReader {
-  FactReader._(bool redact) : _explain = !redact && Evidence.diagnostics.isFull;
+  FactReader._(bool redact)
+    : _explanation = !redact && Evidence.diagnostics.isFull
+          ? _Explanation()
+          : null;
 
-  final bool _explain;
+  final _Explanation? _explanation;
   // Most rules are unary or binary. Keep these links in read order and
   // allocate an identity map only for additional distinct sources.
   ValueListenable<Object?>? _first;
@@ -24,8 +33,6 @@ final class FactReader {
   ValueListenable<Object?>? _second;
   int _secondVersion = 0;
   Map<ValueListenable<Object?>, int>? _more;
-  List<FactDependencyRef>? _refs;
-  List<EvidenceCondition>? _checks;
   String? _missing;
 
   bool _contains(ValueListenable<Object?> source) =>
@@ -49,14 +56,14 @@ final class FactReader {
   }
 
   void _track(Fact<Object?> source) {
-    if (_explain && !_contains(source)) {
+    if (_explanation != null && !_contains(source)) {
       _describe(source._value, source.node, null);
     }
     _remember(source, source._revision);
   }
 
   void _describe(Object? value, FactNode? node, String? label) {
-    (_refs ??= []).add(
+    (_explanation!.refs ??= []).add(
       FactDependencyRef(
         label: label ?? node?.label ?? 'external',
         description: node?.description,
@@ -76,7 +83,7 @@ final class FactReader {
   T watch<T>(ValueListenable<T> source, {String? label}) {
     if (!identical(_reader, this)) throw StateError('Inactive FactReader');
     if (source case Fact<T> fact) {
-      if (!_explain || label == null) return fact.value;
+      if (_explanation == null || label == null) return fact.value;
       fact._refresh();
       if (!_contains(source)) {
         _describe(fact._value, fact.node, label);
@@ -85,7 +92,7 @@ final class FactReader {
       return fact._value;
     }
     final value = untracked(() => source.value);
-    if (_explain && !_contains(source)) {
+    if (_explanation != null && !_contains(source)) {
       _describe(value, FactNode.of(source), label ?? '$T');
     }
     _remember(source, -1);
@@ -107,8 +114,8 @@ final class FactReader {
 
   /// Returns [condition] and records the reason only for the inspector.
   bool check(String name, bool condition, {String? detail}) {
-    if (_explain) {
-      (_checks ??= []).add(
+    if (_explanation != null) {
+      (_explanation.checks ??= []).add(
         EvidenceCondition(name: name, isSatisfied: condition, detail: detail),
       );
     }
@@ -137,9 +144,11 @@ sealed class _Rule<T> extends Fact<T> {
   @override
   bool get _live => _state.has(_FactState.keepAlive) || hasListeners;
   @override
-  List<FactDependencyRef> get _dependencies => _last?._refs ?? const [];
+  List<FactDependencyRef> get _dependencies =>
+      _last?._explanation?.refs ?? const [];
   @override
-  List<EvidenceCondition> get _conditions => _last?._checks ?? const [];
+  List<EvidenceCondition> get _conditions =>
+      _last?._explanation?.checks ?? const [];
   @override
   String? get _missingLabel => _last?._missing;
 
@@ -185,8 +194,9 @@ sealed class _Rule<T> extends Fact<T> {
     final last = _last;
     if (_state.has(_FactState.force) || last == null) return true;
     if (_inputChanged(last._first, last._firstVersion) ||
-        _inputChanged(last._second, last._secondVersion))
+        _inputChanged(last._second, last._secondVersion)) {
       return true;
+    }
     final more = last._more;
     if (more != null) {
       for (final source in more.keys) {
@@ -300,29 +310,47 @@ sealed class _Rule<T> extends Fact<T> {
 
 /// A computed fact that cannot be assigned directly.
 final class DerivedFact<T> extends _Rule<T> {
+  // Keep the original callback rather than a closure adapting it to a reader.
+  DerivedFact._plain(
+    T Function() compute,
+    super.label,
+    super.description,
+    super.redactFromTrace,
+    super._equality,
+  ) : _plain = compute,
+      _compute = null,
+      _missing = null,
+      super._() {
+    _initDiagnostics();
+  }
+
   DerivedFact._(
-    this._compute,
+    T Function(FactReader) compute,
     super.label,
     super.description,
     super.redactFromTrace,
     super._equality, {
     T Function()? missing,
     bool register = true,
-  }) : _missing = missing,
+  }) : _plain = null,
+       _compute = compute,
+       _missing = missing,
        super._() {
     if (!register) _state = _state.withFlags(_FactState.unregistered);
     _initDiagnostics();
   }
 
-  final T Function(FactReader) _compute;
+  final T Function()? _plain;
+  final T Function(FactReader)? _compute;
   final T Function()? _missing;
   @override
   bool get isDerived => true;
 
   @override
   T _evaluate(FactReader reader) {
+    if (_plain != null) return _plain();
     try {
-      return _compute(reader);
+      return _compute!(reader);
     } on MissingFactSignal catch (signal) {
       final fallback = _missing;
       if (fallback == null) rethrow;

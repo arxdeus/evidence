@@ -73,12 +73,12 @@ sealed class Fact<T> implements ValueListenable<T>, EvidenceDescribable {
     String? description,
     bool Function(T, T)? equality,
     bool redactFromTrace = false,
-  }) => explained<T>(
-    (_) => compute(),
-    label: label,
-    description: description,
-    equality: equality,
-    redactFromTrace: redactFromTrace,
+  }) => DerivedFact<T>._plain(
+    compute,
+    label,
+    description,
+    redactFromTrace,
+    equality,
   );
 
   /// Creates a rule with named checks and external [ValueListenable] inputs.
