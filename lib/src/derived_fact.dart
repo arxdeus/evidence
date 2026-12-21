@@ -17,31 +17,36 @@ final class FactReader {
   FactReader._(bool redact) : _explain = !redact && Evidence.diagnostics.isFull;
 
   final bool _explain;
-  // Avoid allocating a hash table for a single input.
+  // Most rules are unary or binary. Keep these links in read order and
+  // allocate an identity map only for additional distinct sources.
   ValueListenable<Object?>? _first;
-  int _version = 0;
-  Map<ValueListenable<Object?>, int>? _many;
+  int _firstVersion = 0;
+  ValueListenable<Object?>? _second;
+  int _secondVersion = 0;
+  Map<ValueListenable<Object?>, int>? _more;
   List<FactDependencyRef>? _refs;
   List<EvidenceCondition>? _checks;
   String? _missing;
 
   bool _contains(ValueListenable<Object?> source) =>
-      identical(_first, source) || (_many?.containsKey(source) ?? false);
+      identical(_first, source) ||
+      identical(_second, source) ||
+      (_more?.containsKey(source) ?? false);
 
   void _remember(ValueListenable<Object?> source, int version) {
     final first = _first;
     if (first == null) {
       _first = source;
-      _version = version;
-    } else if (!identical(first, source)) {
-      (_many ??= Map<ValueListenable<Object?>, int>.identity()
-            ..[first] = _version)[source] =
-          version;
+      _firstVersion = version;
+    } else if (identical(first, source)) {
+      return;
+    } else if (_second == null || identical(_second, source)) {
+      _second = source;
+      _secondVersion = version;
+    } else {
+      (_more ??= Map.identity())[source] = version;
     }
   }
-
-  Iterable<ValueListenable<Object?>> get _sources =>
-      _many?.keys ?? [if (_first case final first?) first];
 
   void _track(Fact<Object?> source) {
     if (_explain && !_contains(source)) {
@@ -179,23 +184,24 @@ sealed class _Rule<T> extends Fact<T> {
   bool _inputsChanged() {
     final last = _last;
     if (_state.has(_FactState.force) || last == null) return true;
-    final inputs = last._many;
-    if (inputs == null) {
-      if (last._first case Fact<Object?> fact) {
-        fact._refresh();
-        return fact._revision != last._version;
-      }
-      return last._first != null && !_live;
-    }
-    for (final source in inputs.keys) {
-      if (source case Fact<Object?> fact) {
-        fact._refresh();
-        if (fact._revision != inputs[source]) return true;
-      } else if (!_live) {
-        return true;
+    if (_inputChanged(last._first, last._firstVersion) ||
+        _inputChanged(last._second, last._secondVersion))
+      return true;
+    final more = last._more;
+    if (more != null) {
+      for (final source in more.keys) {
+        if (_inputChanged(source, more[source]!)) return true;
       }
     }
     return false;
+  }
+
+  bool _inputChanged(ValueListenable<Object?>? source, int version) {
+    if (source is Fact<Object?>) {
+      source._refresh();
+      return source._revision != version;
+    }
+    return source != null && !_live;
   }
 
   @override
@@ -239,29 +245,46 @@ sealed class _Rule<T> extends Fact<T> {
   }
 
   void _sync(FactReader? before, FactReader? after) {
-    if (before?._many == null &&
-        after?._many == null &&
-        identical(before?._first, after?._first))
+    if (before?._more == null &&
+        after?._more == null &&
+        identical(before?._first, after?._first) &&
+        identical(before?._second, after?._second)) {
       return;
-    if (before != null) {
-      for (final source in before._sources) {
-        if (after?._contains(source) ?? false) continue;
-        if (source case Fact<Object?> fact) {
-          fact._detach(this);
-        } else {
-          source.removeListener(_externalChanged);
-        }
+    }
+    if (before != null) _syncInputs(before, after, attach: false);
+    if (after != null) _syncInputs(after, before, attach: true);
+  }
+
+  void _syncInputs(
+    FactReader inputs,
+    FactReader? other, {
+    required bool attach,
+  }) {
+    final first = inputs._first;
+    if (first == null) return;
+    if (other == null || !other._contains(first)) _link(first, attach);
+    final second = inputs._second;
+    if (second == null) return;
+    if (other == null || !other._contains(second)) _link(second, attach);
+    final more = inputs._more;
+    if (more != null) {
+      for (final source in more.keys) {
+        if (other == null || !other._contains(source)) _link(source, attach);
       }
     }
-    if (after != null) {
-      for (final source in after._sources) {
-        if (before?._contains(source) ?? false) continue;
-        if (source case Fact<Object?> fact) {
-          fact._attach(this);
-        } else {
-          source.addListener(_externalChanged);
-        }
+  }
+
+  void _link(ValueListenable<Object?> source, bool attach) {
+    if (source is Fact<Object?>) {
+      if (attach) {
+        source._attach(this);
+      } else {
+        source._detach(this);
       }
+    } else if (attach) {
+      source.addListener(_externalChanged);
+    } else {
+      source.removeListener(_externalChanged);
     }
   }
 
