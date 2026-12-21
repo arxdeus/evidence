@@ -183,6 +183,8 @@ typedef EvidenceErrorReporter =
       Map<String, Object?>? meta,
     });
 
+enum _ScopeState { active, inactive, disposed }
+
 /// Owns side effects (subscriptions, timers, reactions, and proofs) and serves
 /// as a node in the lifetime tree.
 ///
@@ -197,7 +199,7 @@ class Scope implements EvidenceDescribable {
        _parent = null,
        _errorReporter = errorReporter {
     _owner = this;
-    if (_bindings != null) {
+    if (_diagnostics) {
       EvidenceRegistry.instance.registerScope(id, this);
     }
   }
@@ -213,7 +215,7 @@ class Scope implements EvidenceDescribable {
        _parent = null,
        _errorReporter = errorReporter {
     _owner = owner;
-    if (_bindings != null) {
+    if (_diagnostics) {
       EvidenceRegistry.instance.registerScope(id, owner);
     }
   }
@@ -227,7 +229,7 @@ class Scope implements EvidenceDescribable {
        _parent = parent,
        _errorReporter = errorReporter {
     _owner = this;
-    if (_bindings != null) {
+    if (_diagnostics) {
       EvidenceRegistry.instance.registerScope(id, this);
     }
   }
@@ -252,55 +254,54 @@ class Scope implements EvidenceDescribable {
   Scope? _parent;
   final EvidenceErrorReporter? _errorReporter;
 
-  final List<Scope> _children = <Scope>[];
-  final List<StreamSubscription<Object?>> _subscriptions =
-      <StreamSubscription<Object?>>[];
+  List<Scope>? _children;
+  List<StreamSubscription<Object?>>? _subscriptions;
   Map<Object, void Function()>? _waits;
-  final List<Timer> _timers = <Timer>[];
-  final List<void Function()> _listenableCleanups = <void Function()>[];
-  final List<FutureOr<void> Function()> _disposeCallbacks =
-      <FutureOr<void> Function()>[];
-  final List<EvidenceScopeBindingEntry>? _bindings = Evidence.diagnostics.isFull
-      ? <EvidenceScopeBindingEntry>[]
-      : null;
+  List<Timer>? _timers;
+  List<void Function()>? _listenableCleanups;
+  List<FutureOr<void> Function()>? _disposeCallbacks;
+  final bool _diagnostics = Evidence.diagnostics.isFull;
+  List<EvidenceScopeBindingEntry>? _bindings;
 
-  bool get _traceEnabled => _bindings != null && TraceLog.global.enabled;
+  bool get _traceEnabled => _diagnostics && TraceLog.global.enabled;
 
-  bool _isActive = true;
-  bool _isDisposed = false;
+  _ScopeState _state = _ScopeState.active;
+  bool get _isDisposed => _state == _ScopeState.disposed;
 
   /// The parent scope, if this scope is attached to the tree.
   Scope? get parent => _parent;
 
   /// Whether this effect scope is active.
-  bool get isActive => _isActive && !_isDisposed;
+  bool get isActive => _state == _ScopeState.active;
 
   /// Whether the scope has been disposed.
   bool get isDisposed => _isDisposed;
 
   /// The active child scopes.
-  List<Scope> get children => List<Scope>.unmodifiable(_children);
+  List<Scope> get children =>
+      List<Scope>.unmodifiable(_children ?? const <Scope>[]);
 
   /// The number of active stream subscriptions.
-  int get subscriptionCount => _subscriptions.length;
+  int get subscriptionCount => _subscriptions?.length ?? 0;
 
   /// The number of active timers.
-  int get timerCount => _timers.where((timer) => timer.isActive).length;
+  int get timerCount => _timers?.where((timer) => timer.isActive).length ?? 0;
 
   /// The number of active `ValueListenable` listeners and composite fact
   /// proofs.
-  int get listenableBindingCount => _listenableCleanups.length;
+  int get listenableBindingCount => _listenableCleanups?.length ?? 0;
 
   /// The number of registered cleanup callbacks.
-  int get disposeCallbackCount => _disposeCallbacks.length;
+  int get disposeCallbackCount => _disposeCallbacks?.length ?? 0;
 
   /// An immutable snapshot of all active bindings in this scope.
   List<EvidenceScopeBindingSnapshot> get bindings {
-    if (_bindings == null) return const [];
+    final entries = _bindings;
+    if (entries == null) return const [];
     _pruneInactiveTimerBindings();
     return List<EvidenceScopeBindingSnapshot>.unmodifiable(
       <EvidenceScopeBindingSnapshot>[
-        for (final entry in _bindings) entry.toSnapshot(),
+        for (final entry in entries) entry.toSnapshot(),
       ],
     );
   }
@@ -357,16 +358,17 @@ class Scope implements EvidenceDescribable {
   /// Adds [child] to the list of child scopes unless already present.
   void addChild(Scope child) {
     if (!isActive) return;
-    if (!_children.any(
+    final children = _children ??= [];
+    if (!children.any(
       (item) => identical(item, child) || item.id == child.id,
     )) {
-      _children.add(child);
+      children.add(child);
     }
   }
 
   /// Removes [child] from the list of child scopes.
   void removeChild(Scope child) {
-    _children.removeWhere(
+    _children?.removeWhere(
       (item) => identical(item, child) || item.id == child.id,
     );
   }
@@ -381,13 +383,13 @@ class Scope implements EvidenceDescribable {
     );
     if (!isActive) {
       childScope._deactivateAndCleanSync();
-      childScope._isDisposed = true;
-      if (_bindings != null) {
+      childScope._state = _ScopeState.disposed;
+      if (_diagnostics) {
         EvidenceRegistry.instance.unregisterScope(childScope.id);
       }
       return childScope;
     }
-    _children.add(childScope);
+    (_children ??= []).add(childScope);
     return childScope;
   }
 
@@ -456,9 +458,9 @@ class Scope implements EvidenceDescribable {
     }
 
     condition.addListener(apply);
-    if (_bindings != null) {
+    if (_diagnostics) {
       final conditionNode = FactNode.of(condition);
-      _bindings.add(
+      (_bindings ??= []).add(
         EvidenceScopeBindingEntry(
           kind: EvidenceScopeBindingKind.effectWhile,
           label: reactionLabel,
@@ -470,7 +472,7 @@ class Scope implements EvidenceDescribable {
         ),
       );
     }
-    _listenableCleanups.add(() {
+    (_listenableCleanups ??= []).add(() {
       condition.removeListener(apply);
       exitCurrent();
     });
@@ -489,7 +491,7 @@ class Scope implements EvidenceDescribable {
   }) {
     if (!isActive) return;
     final reactionLabel = label ?? '${this.label}.effectWhilePresent';
-    final sourceNode = _bindings == null ? null : FactNode.of(source);
+    final sourceNode = !_diagnostics ? null : FactNode.of(source);
     T? activeValue;
     var hasActive = false;
 
@@ -550,8 +552,8 @@ class Scope implements EvidenceDescribable {
     }
 
     source.addListener(apply);
-    if (_bindings != null) {
-      _bindings.add(
+    if (_diagnostics) {
+      (_bindings ??= []).add(
         EvidenceScopeBindingEntry(
           kind: EvidenceScopeBindingKind.effectWhilePresent,
           label: reactionLabel,
@@ -563,7 +565,7 @@ class Scope implements EvidenceDescribable {
         ),
       );
     }
-    _listenableCleanups.add(() {
+    (_listenableCleanups ??= []).add(() {
       source.removeListener(apply);
       exitCurrent();
     });
@@ -591,7 +593,7 @@ class Scope implements EvidenceDescribable {
       final current = subscription;
       if (current == null) return;
       subscription = null;
-      _subscriptions.remove(current);
+      _subscriptions?.remove(current);
       unawaited(current.cancel());
     }
 
@@ -661,7 +663,7 @@ class Scope implements EvidenceDescribable {
         onDone: () {
           isDone = true;
           if (created != null) {
-            _subscriptions.remove(created);
+            _subscriptions?.remove(created);
           }
           if (identical(subscription, created)) {
             subscription = null;
@@ -674,14 +676,14 @@ class Scope implements EvidenceDescribable {
         unawaited(created.cancel());
       } else if (!isDone) {
         subscription = created;
-        _subscriptions.add(created);
+        (_subscriptions ??= []).add(created);
       }
     }
 
     condition.addListener(apply);
-    if (_bindings != null) {
+    if (_diagnostics) {
       final conditionNode = FactNode.of(condition);
-      _bindings.add(
+      (_bindings ??= []).add(
         EvidenceScopeBindingEntry(
           kind: EvidenceScopeBindingKind.listenWhile,
           label: reactionLabel,
@@ -693,7 +695,7 @@ class Scope implements EvidenceDescribable {
         ),
       );
     }
-    _listenableCleanups.add(() {
+    (_listenableCleanups ??= []).add(() {
       condition.removeListener(apply);
       exitCurrent();
     });
@@ -713,7 +715,7 @@ class Scope implements EvidenceDescribable {
   }) {
     if (!isActive) return;
     final reactionLabel = label ?? '${this.label}.listenWhilePresent';
-    final sourceNode = _bindings == null ? null : FactNode.of(source);
+    final sourceNode = !_diagnostics ? null : FactNode.of(source);
     T? activeValue;
     var hasActive = false;
     StreamSubscription<S>? subscription;
@@ -722,7 +724,7 @@ class Scope implements EvidenceDescribable {
       final current = subscription;
       if (current == null) return;
       subscription = null;
-      _subscriptions.remove(current);
+      _subscriptions?.remove(current);
       unawaited(current.cancel());
     }
 
@@ -798,7 +800,7 @@ class Scope implements EvidenceDescribable {
         onDone: () {
           isDone = true;
           if (created != null) {
-            _subscriptions.remove(created);
+            _subscriptions?.remove(created);
           }
           if (identical(subscription, created)) {
             subscription = null;
@@ -811,13 +813,13 @@ class Scope implements EvidenceDescribable {
         unawaited(created.cancel());
       } else if (!isDone) {
         subscription = created;
-        _subscriptions.add(created);
+        (_subscriptions ??= []).add(created);
       }
     }
 
     source.addListener(apply);
-    if (_bindings != null) {
-      _bindings.add(
+    if (_diagnostics) {
+      (_bindings ??= []).add(
         EvidenceScopeBindingEntry(
           kind: EvidenceScopeBindingKind.listenWhilePresent,
           label: reactionLabel,
@@ -829,7 +831,7 @@ class Scope implements EvidenceDescribable {
         ),
       );
     }
-    _listenableCleanups.add(() {
+    (_listenableCleanups ??= []).add(() {
       source.removeListener(apply);
       exitCurrent();
     });
@@ -894,10 +896,10 @@ class Scope implements EvidenceDescribable {
     }
 
     condition.addListener(apply);
-    if (_bindings != null) {
+    if (_diagnostics) {
       final conditionNode = FactNode.of(condition);
       final sourceNode = FactNode.of(source);
-      _bindings.add(
+      (_bindings ??= []).add(
         EvidenceScopeBindingEntry(
           kind: EvidenceScopeBindingKind.listenValueWhile,
           label: reactionLabel,
@@ -911,7 +913,7 @@ class Scope implements EvidenceDescribable {
         ),
       );
     }
-    _listenableCleanups.add(() {
+    (_listenableCleanups ??= []).add(() {
       condition.removeListener(apply);
       exitCurrent();
     });
@@ -940,7 +942,7 @@ class Scope implements EvidenceDescribable {
       if (current == null) return;
       timer = null;
       current.cancel();
-      _timers.remove(current);
+      _timers?.remove(current);
     }
 
     void exitCurrent() {
@@ -971,22 +973,22 @@ class Scope implements EvidenceDescribable {
           ownerLabel: this.label,
         );
       }
-      _timers.removeWhere((item) => !item.isActive);
+      _timers?.removeWhere((item) => !item.isActive);
       final armed = Timer.periodic(duration, (_) {
         if (!isActive || !active) return;
         callback();
       });
       timer = armed;
-      _timers.add(armed);
+      (_timers ??= []).add(armed);
       if (fireImmediately && isActive && active) {
         callback();
       }
     }
 
     condition.addListener(apply);
-    if (_bindings != null) {
+    if (_diagnostics) {
       final conditionNode = FactNode.of(condition);
-      _bindings.add(
+      (_bindings ??= []).add(
         EvidenceScopeBindingEntry(
           kind: EvidenceScopeBindingKind.periodicWhile,
           label: reactionLabel,
@@ -998,7 +1000,7 @@ class Scope implements EvidenceDescribable {
         ),
       );
     }
-    _listenableCleanups.add(() {
+    (_listenableCleanups ??= []).add(() {
       condition.removeListener(apply);
       exitCurrent();
     });
@@ -1025,7 +1027,7 @@ class Scope implements EvidenceDescribable {
       if (current == null) return;
       timer = null;
       current.cancel();
-      _timers.remove(current);
+      _timers?.remove(current);
     }
 
     void exitCurrent() {
@@ -1056,10 +1058,10 @@ class Scope implements EvidenceDescribable {
           ownerLabel: this.label,
         );
       }
-      _timers.removeWhere((item) => !item.isActive);
+      _timers?.removeWhere((item) => !item.isActive);
       late final Timer armed;
       armed = Timer(duration, () {
-        _timers.remove(armed);
+        _timers?.remove(armed);
         if (identical(timer, armed)) {
           timer = null;
         }
@@ -1067,13 +1069,13 @@ class Scope implements EvidenceDescribable {
         callback();
       });
       timer = armed;
-      _timers.add(armed);
+      (_timers ??= []).add(armed);
     }
 
     condition.addListener(apply);
-    if (_bindings != null) {
+    if (_diagnostics) {
       final conditionNode = FactNode.of(condition);
-      _bindings.add(
+      (_bindings ??= []).add(
         EvidenceScopeBindingEntry(
           kind: EvidenceScopeBindingKind.delayWhile,
           label: reactionLabel,
@@ -1085,7 +1087,7 @@ class Scope implements EvidenceDescribable {
         ),
       );
     }
-    _listenableCleanups.add(() {
+    (_listenableCleanups ??= []).add(() {
       condition.removeListener(apply);
       exitCurrent();
     });
@@ -1105,7 +1107,7 @@ class Scope implements EvidenceDescribable {
   }) {
     if (!isActive) return;
     final reactionLabel = label ?? '${this.label}.delayWhilePresent';
-    final sourceNode = _bindings == null ? null : FactNode.of(source);
+    final sourceNode = !_diagnostics ? null : FactNode.of(source);
     T? activeValue;
     var hasActive = false;
     Timer? timer;
@@ -1115,7 +1117,7 @@ class Scope implements EvidenceDescribable {
       if (current == null) return;
       timer = null;
       current.cancel();
-      _timers.remove(current);
+      _timers?.remove(current);
     }
 
     void exitCurrent() {
@@ -1168,10 +1170,10 @@ class Scope implements EvidenceDescribable {
       }
       if (!isActive || !hasActive || activeValue != next) return;
       if (waitDuration == null) return;
-      _timers.removeWhere((item) => !item.isActive);
+      _timers?.removeWhere((item) => !item.isActive);
       late final Timer armed;
       armed = Timer(waitDuration, () {
-        _timers.remove(armed);
+        _timers?.remove(armed);
         if (identical(timer, armed)) {
           timer = null;
         }
@@ -1179,12 +1181,12 @@ class Scope implements EvidenceDescribable {
         callback(next);
       });
       timer = armed;
-      _timers.add(armed);
+      (_timers ??= []).add(armed);
     }
 
     source.addListener(apply);
-    if (_bindings != null) {
-      _bindings.add(
+    if (_diagnostics) {
+      (_bindings ??= []).add(
         EvidenceScopeBindingEntry(
           kind: EvidenceScopeBindingKind.delayWhilePresent,
           label: reactionLabel,
@@ -1196,7 +1198,7 @@ class Scope implements EvidenceDescribable {
         ),
       );
     }
-    _listenableCleanups.add(() {
+    (_listenableCleanups ??= []).add(() {
       source.removeListener(apply);
       exitCurrent();
     });
@@ -1233,9 +1235,9 @@ class Scope implements EvidenceDescribable {
     }
 
     source.addListener(listener);
-    if (_bindings != null) {
+    if (_diagnostics) {
       final sourceNode = FactNode.of(source);
-      _bindings.add(
+      (_bindings ??= []).add(
         EvidenceScopeBindingEntry(
           kind: EvidenceScopeBindingKind.onChange,
           label: reactionLabel,
@@ -1247,7 +1249,7 @@ class Scope implements EvidenceDescribable {
         ),
       );
     }
-    _listenableCleanups.add(() => source.removeListener(listener));
+    (_listenableCleanups ??= []).add(() => source.removeListener(listener));
   }
 
   /// Subscribes synchronously to one-off events from [channel].
@@ -1260,7 +1262,7 @@ class Scope implements EvidenceDescribable {
   }) {
     if (!isActive) return;
     final handlerLabel = label ?? '${this.label}.on.${channel.label}';
-    final entry = _bindings == null
+    final entry = !_diagnostics
         ? null
         : EvidenceScopeBindingEntry(
             kind: EvidenceScopeBindingKind.onEvent,
@@ -1304,8 +1306,8 @@ class Scope implements EvidenceDescribable {
       reason: resolvedReason,
       description: resolvedDescription,
     );
-    if (_bindings != null) {
-      _bindings.add(
+    if (_diagnostics) {
+      (_bindings ??= []).add(
         EvidenceScopeBindingEntry(
           kind: EvidenceScopeBindingKind.prove,
           label: resolvedReason,
@@ -1318,7 +1320,7 @@ class Scope implements EvidenceDescribable {
         ),
       );
     }
-    _listenableCleanups.add(release);
+    (_listenableCleanups ??= []).add(release);
   }
 
   /// Adds a reactive rule to the composite [fact] for the lifetime of this
@@ -1338,8 +1340,8 @@ class Scope implements EvidenceDescribable {
       reason: resolvedReason,
       description: resolvedDescription,
     );
-    if (_bindings != null) {
-      _bindings.add(
+    if (_diagnostics) {
+      (_bindings ??= []).add(
         EvidenceScopeBindingEntry(
           kind: EvidenceScopeBindingKind.derive,
           label: resolvedReason,
@@ -1352,7 +1354,7 @@ class Scope implements EvidenceDescribable {
         ),
       );
     }
-    _listenableCleanups.add(release);
+    (_listenableCleanups ??= []).add(release);
   }
 
   /// Subscribes to [stream] and publishes the mapped values to [target].
@@ -1366,7 +1368,7 @@ class Scope implements EvidenceDescribable {
   }) {
     if (!isActive) return;
     final bindLabel = label ?? '${this.label}.bind.${target.label}';
-    final entry = _bindings == null
+    final entry = !_diagnostics
         ? null
         : EvidenceScopeBindingEntry(
             kind: EvidenceScopeBindingKind.bind,
@@ -1421,7 +1423,7 @@ class Scope implements EvidenceDescribable {
   }) {
     if (!isActive) return;
     final subLabel = label ?? '${this.label}.listen';
-    final bindingEntry = _bindings == null
+    final bindingEntry = !_diagnostics
         ? null
         : externalBinding ??
               EvidenceScopeBindingEntry(
@@ -1453,7 +1455,7 @@ class Scope implements EvidenceDescribable {
         isDone = true;
         final current = subscription;
         if (current != null) {
-          _subscriptions.remove(current);
+          _subscriptions?.remove(current);
         }
         _bindings?.remove(bindingEntry);
         if (!isActive) return;
@@ -1464,8 +1466,8 @@ class Scope implements EvidenceDescribable {
     if (!isActive) {
       unawaited(created.cancel());
     } else if (!isDone) {
-      _subscriptions.add(created);
-      if (bindingEntry != null) _bindings?.add(bindingEntry);
+      (_subscriptions ??= []).add(created);
+      if (bindingEntry != null) (_bindings ??= []).add(bindingEntry);
     }
   }
 
@@ -1483,9 +1485,9 @@ class Scope implements EvidenceDescribable {
     }
 
     source.addListener(listener);
-    if (_bindings != null) {
+    if (_diagnostics) {
       final sourceNode = FactNode.of(source);
-      _bindings.add(
+      (_bindings ??= []).add(
         EvidenceScopeBindingEntry(
           kind: EvidenceScopeBindingKind.listenValue,
           label: sourceNode?.label ?? '$label.listenValue',
@@ -1497,7 +1499,7 @@ class Scope implements EvidenceDescribable {
         ),
       );
     }
-    _listenableCleanups.add(() => source.removeListener(listener));
+    (_listenableCleanups ??= []).add(() => source.removeListener(listener));
     if (fireImmediately) {
       listener();
     }
@@ -1506,15 +1508,15 @@ class Scope implements EvidenceDescribable {
   /// Starts a periodic timer that is canceled when the scope is disposed.
   Timer? periodic(Duration duration, void Function() callback) {
     if (!isActive) return null;
-    _timers.removeWhere((timer) => !timer.isActive);
+    _timers?.removeWhere((timer) => !timer.isActive);
     _pruneInactiveTimerBindings();
     final timer = Timer.periodic(duration, (_) {
       if (!isActive) return;
       callback();
     });
-    _timers.add(timer);
-    if (_bindings != null) {
-      _bindings.add(
+    (_timers ??= []).add(timer);
+    if (_diagnostics) {
+      (_bindings ??= []).add(
         EvidenceScopeBindingEntry(
           kind: EvidenceScopeBindingKind.periodic,
           label: '$label.periodic',
@@ -1537,27 +1539,27 @@ class Scope implements EvidenceDescribable {
     bool trackBinding = true,
   }) {
     if (!isActive) return null;
-    _timers.removeWhere((timer) => !timer.isActive);
+    _timers?.removeWhere((timer) => !timer.isActive);
     _pruneInactiveTimerBindings();
     late final Timer timer;
     EvidenceScopeBindingEntry? bindingEntry;
     timer = Timer(duration, () {
-      _timers.remove(timer);
+      _timers?.remove(timer);
       if (bindingEntry != null) {
         _bindings?.remove(bindingEntry);
       }
       if (!isActive) return;
       callback();
     });
-    _timers.add(timer);
-    if (trackBinding && _bindings != null) {
+    (_timers ??= []).add(timer);
+    if (trackBinding && _diagnostics) {
       bindingEntry = EvidenceScopeBindingEntry(
         kind: EvidenceScopeBindingKind.delay,
         label: '$label.delay',
         readActive: () => timer.isActive,
         readDetail: () => '${duration.inMilliseconds}ms',
       );
-      _bindings.add(bindingEntry);
+      (_bindings ??= []).add(bindingEntry);
     }
     return timer;
   }
@@ -1591,10 +1593,10 @@ class Scope implements EvidenceDescribable {
 
       void remove() => source.removeListener(check);
       source.addListener(check);
-      _listenableCleanups.add(remove);
+      (_listenableCleanups ??= []).add(remove);
       check();
       return () {
-        if (_listenableCleanups.remove(remove)) remove();
+        if (_listenableCleanups?.remove(remove) == true) remove();
       };
     },
   );
@@ -1623,9 +1625,9 @@ class Scope implements EvidenceDescribable {
         onError: fail,
         onDone: () => finish(false),
       );
-      _subscriptions.add(subscription);
+      (_subscriptions ??= []).add(subscription);
       return () {
-        if (_subscriptions.remove(subscription)) {
+        if (_subscriptions?.remove(subscription) == true) {
           unawaited(
             subscription.cancel().catchError(
               (Object error, StackTrace stack) => report(error, stack),
@@ -1656,11 +1658,11 @@ class Scope implements EvidenceDescribable {
     void finish(bool matched) {
       if (result.isCompleted) return;
       result.complete(matched && isActive);
-      _disposeCallbacks.remove(cancel);
+      _disposeCallbacks?.remove(cancel);
       if (key != null && identical(_waits?[key], cancel)) _waits?.remove(key);
       if (timer != null) {
         timer.cancel();
-        _timers.remove(timer);
+        _timers?.remove(timer);
       }
       unsubscribe?.call();
     }
@@ -1672,7 +1674,7 @@ class Scope implements EvidenceDescribable {
     }
 
     cancel = () => finish(false);
-    _disposeCallbacks.add(cancel);
+    (_disposeCallbacks ??= []).add(cancel);
     if (key != null) {
       final previous = _waits?[key];
       (_waits ??= {})[key] = cancel;
@@ -1703,7 +1705,7 @@ class Scope implements EvidenceDescribable {
       unawaited(Future<void>.sync(callback));
       return;
     }
-    _disposeCallbacks.add(callback);
+    (_disposeCallbacks ??= []).add(callback);
   }
 
   /// Forwards an error to the scope's configured reporter.
@@ -1731,8 +1733,8 @@ class Scope implements EvidenceDescribable {
     final parentLabel = _traceEnabled ? _parent?.label : null;
     detachFromParent();
     final pending = _deactivateAndCleanSync();
-    _isDisposed = true;
-    if (_bindings != null) {
+    _state = _ScopeState.disposed;
+    if (_diagnostics) {
       EvidenceRegistry.instance.unregisterScope(id);
     }
     if (_traceEnabled) {
@@ -1746,57 +1748,67 @@ class Scope implements EvidenceDescribable {
   }
 
   Future<void>? _deactivateAndCleanSync() {
-    if (!_isActive && _isDisposed) {
+    if (_isDisposed) return null;
+    _state = _ScopeState.inactive;
+    _bindings = null;
+
+    // Detach each list at its original cleanup phase. Reentrant calls see
+    // an empty collection without mutating the snapshot being drained.
+    final timers = _timers;
+    _timers = null;
+    if (timers != null) {
+      for (final timer in timers) {
+        timer.cancel();
+      }
+    }
+
+    final cleanups = _listenableCleanups;
+    _listenableCleanups = null;
+    if (cleanups != null) {
+      for (final cleanup in cleanups) {
+        cleanup();
+      }
+    }
+
+    final subs = _subscriptions;
+    _subscriptions = null;
+    final callbacks = _disposeCallbacks;
+    _disposeCallbacks = null;
+    final childrenSnapshot = _children;
+    _children = null;
+
+    if (childrenSnapshot == null && subs == null && callbacks == null)
       return null;
+    final futures = <Future<void>>[];
+    if (childrenSnapshot != null) {
+      for (final childScope in childrenSnapshot.reversed) {
+        childScope.detachFromParent();
+      }
+      for (final childScope in childrenSnapshot.reversed) {
+        futures.add(Future<void>.sync(childScope.dispose));
+      }
     }
-    _isActive = false;
-    _bindings?.clear();
-
-    final timers = List<Timer>.of(_timers);
-    _timers.clear();
-    for (final timer in timers) {
-      timer.cancel();
+    if (subs != null) {
+      for (final sub in subs) {
+        futures.add(sub.cancel());
+      }
     }
-
-    final cleanups = List<void Function()>.of(_listenableCleanups);
-    _listenableCleanups.clear();
-    for (final cleanup in cleanups) {
-      cleanup();
+    if (callbacks != null) {
+      for (final callback in callbacks.reversed) {
+        futures.add(
+          Future<void>.sync(callback).catchError((
+            Object error,
+            StackTrace stackTrace,
+          ) {
+            report(
+              error,
+              stackTrace,
+              meta: <String, Object?>{'scope': label, 'phase': 'dispose'},
+            );
+          }),
+        );
+      }
     }
-
-    final subs = List<StreamSubscription<Object?>>.of(_subscriptions);
-    _subscriptions.clear();
-
-    final callbacks = List<FutureOr<void> Function()>.of(_disposeCallbacks);
-    _disposeCallbacks.clear();
-
-    final childrenSnapshot = List<Scope>.of(_children).reversed.toList();
-    _children.clear();
-
-    for (final childScope in childrenSnapshot) {
-      childScope.detachFromParent();
-    }
-    final futures = <Future<void>>[
-      for (final childScope in childrenSnapshot)
-        Future<void>.sync(childScope.dispose),
-      for (final sub in subs) sub.cancel(),
-    ];
-
-    for (final callback in callbacks.reversed) {
-      futures.add(
-        Future<void>.sync(callback).catchError((
-          Object error,
-          StackTrace stackTrace,
-        ) {
-          report(
-            error,
-            stackTrace,
-            meta: <String, Object?>{'scope': label, 'phase': 'dispose'},
-          );
-        }),
-      );
-    }
-
     if (futures.isEmpty) {
       return null;
     }
