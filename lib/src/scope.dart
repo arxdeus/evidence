@@ -9,6 +9,9 @@ import 'package:evidence/src/provenance.dart';
 import 'package:evidence/src/trace.dart';
 import 'package:listen/listen.dart';
 
+part 'package:evidence/src/scope_reactions.dart';
+part 'package:evidence/src/scope_wait.dart';
+
 /// The kind of reactive binding registered in a [Scope].
 enum EvidenceScopeBindingKind {
   /// `effectWhile`.
@@ -35,7 +38,6 @@ enum EvidenceScopeBindingKind {
   /// `delayWhilePresent`.
   delayWhilePresent('delayWhilePresent', isConditionalReaction: true),
 
-  /// `onChange`.
   onChange('onChange', isConditionalReaction: false),
 
   /// `on` (an `EventChannel` subscription).
@@ -253,19 +255,18 @@ class Scope implements EvidenceDescribable {
   late final Scope _owner;
   Scope? _parent;
   final EvidenceErrorReporter? _errorReporter;
+  _ScopeState _state = _ScopeState.active;
+  final bool _diagnostics = Evidence.diagnostics.isFull;
 
   List<Scope>? _children;
   List<StreamSubscription<Object?>>? _subscriptions;
-  Map<Object, void Function()>? _waits;
   List<Timer>? _timers;
+  List<EvidenceScopeBindingEntry>? _bindings;
+  Map<Object, _ScopeWait>? _waits;
   List<void Function()>? _listenableCleanups;
   List<FutureOr<void> Function()>? _disposeCallbacks;
-  final bool _diagnostics = Evidence.diagnostics.isFull;
-  List<EvidenceScopeBindingEntry>? _bindings;
 
   bool get _traceEnabled => _diagnostics && TraceLog.global.enabled;
-
-  _ScopeState _state = _ScopeState.active;
   bool get _isDisposed => _state == _ScopeState.disposed;
 
   /// The parent scope, if this scope is attached to the tree.
@@ -300,19 +301,20 @@ class Scope implements EvidenceDescribable {
     if (entries == null) return const [];
     _pruneInactiveTimerBindings();
     return List<EvidenceScopeBindingSnapshot>.unmodifiable(
-      <EvidenceScopeBindingSnapshot>[
-        for (final entry in entries) entry.toSnapshot(),
-      ],
+      entries.map((entry) => entry.toSnapshot()),
     );
   }
 
   void _pruneInactiveTimerBindings() {
-    _bindings?.removeWhere(
-      (entry) =>
-          (entry.kind == EvidenceScopeBindingKind.periodic ||
-              entry.kind == EvidenceScopeBindingKind.delay) &&
-          !entry.readActive(),
-    );
+    _bindings?.removeWhere(_inactiveTimer);
+  }
+
+  static bool _inactiveTimer(EvidenceScopeBindingEntry entry) {
+    final kind = entry.kind;
+    final timer =
+        kind == EvidenceScopeBindingKind.periodic ||
+        kind == EvidenceScopeBindingKind.delay;
+    return timer && !entry.readActive();
   }
 
   /// Attaches [child] to this scope and returns [child].
@@ -335,9 +337,8 @@ class Scope implements EvidenceDescribable {
     if (_isDisposed) return;
     if (identical(_parent, parent)) return;
     for (Scope? cursor = parent; cursor != null; cursor = cursor.parent) {
-      if (cursor.id == id) {
-        throw StateError('Cyclic Scope parentage detected for "$label"');
-      }
+      if (cursor.id != id) continue;
+      throw StateError('Cyclic Scope parentage detected for "$label"');
     }
     if (!parent.isActive) {
       unawaited(Future<void>.sync(_owner.dispose));
@@ -381,16 +382,18 @@ class Scope implements EvidenceDescribable {
       parent: _owner,
       errorReporter: _errorReporter,
     );
-    if (!isActive) {
-      childScope._deactivateAndCleanSync();
-      childScope._state = _ScopeState.disposed;
-      if (_diagnostics) {
-        EvidenceRegistry.instance.unregisterScope(childScope.id);
-      }
+    if (isActive) {
+      (_children ??= []).add(childScope);
       return childScope;
     }
-    (_children ??= []).add(childScope);
+    childScope._deactivateAndCleanSync();
+    childScope._markDisposed(unregister: _diagnostics);
     return childScope;
+  }
+
+  void _markDisposed({required bool unregister}) {
+    _state = _ScopeState.disposed;
+    if (unregister) EvidenceRegistry.instance.unregisterScope(id);
   }
 
   /// Calls [enter] when [condition] becomes `true` and [exit] when it becomes
@@ -405,78 +408,14 @@ class Scope implements EvidenceDescribable {
     String? label,
   }) {
     if (!isActive) return;
-    final reactionLabel = label ?? '${this.label}.effectWhile';
-    var active = false;
-
-    void exitCurrent() {
-      if (!active) return;
-      active = false;
-      if (_traceEnabled) {
-        TraceLog.global.record(
-          kind: TraceEntryKind.reactionExited,
-          label: reactionLabel,
-          ownerLabel: this.label,
-        );
-      }
-      if (exit == null) return;
-      try {
-        exit();
-      } on Object catch (error, stackTrace) {
-        report(
-          error,
-          stackTrace,
-          meta: <String, Object?>{'reaction': reactionLabel, 'phase': 'exit'},
-        );
-      }
-    }
-
-    void apply() {
-      if (!isActive) return;
-      if (!condition.value) {
-        exitCurrent();
-        return;
-      }
-      if (active) return;
-      active = true;
-      if (_traceEnabled) {
-        TraceLog.global.record(
-          kind: TraceEntryKind.reactionEntered,
-          label: reactionLabel,
-          ownerLabel: this.label,
-        );
-      }
-      if (enter == null) return;
-      try {
-        enter();
-      } on Object catch (error, stackTrace) {
-        report(
-          error,
-          stackTrace,
-          meta: <String, Object?>{'reaction': reactionLabel, 'phase': 'enter'},
-        );
-      }
-    }
-
-    condition.addListener(apply);
-    if (_diagnostics) {
-      final conditionNode = FactNode.of(condition);
-      (_bindings ??= []).add(
-        EvidenceScopeBindingEntry(
-          kind: EvidenceScopeBindingKind.effectWhile,
-          label: reactionLabel,
-          description: conditionNode?.description,
-          sourceLabel: conditionNode?.label,
-          sourceNodeId: conditionNode?.id,
-          readActive: () => active,
-          readDetail: () => conditionNode?.valueDescription,
-        ),
-      );
-    }
-    (_listenableCleanups ??= []).add(() {
-      condition.removeListener(apply);
-      exitCurrent();
-    });
-    apply();
+    _Effect<bool>(
+      this,
+      condition,
+      EvidenceScopeBindingKind.effectWhile,
+      label,
+      enter == null ? null : (_) => enter(),
+      exit == null ? null : (_) => exit(),
+    ).start();
   }
 
   /// Calls [enter] for each non-`null` value of [source] and [exit] when the
@@ -490,86 +429,14 @@ class Scope implements EvidenceDescribable {
     String? label,
   }) {
     if (!isActive) return;
-    final reactionLabel = label ?? '${this.label}.effectWhilePresent';
-    final sourceNode = !_diagnostics ? null : FactNode.of(source);
-    T? activeValue;
-    var hasActive = false;
-
-    void exitCurrent() {
-      if (!hasActive) return;
-      final previous = activeValue;
-      activeValue = null;
-      hasActive = false;
-      if (_traceEnabled) {
-        TraceLog.global.record(
-          kind: TraceEntryKind.reactionExited,
-          label: reactionLabel,
-          ownerLabel: this.label,
-        );
-      }
-      if (exit == null || previous == null) return;
-      try {
-        exit(previous);
-      } on Object catch (error, stackTrace) {
-        report(
-          error,
-          stackTrace,
-          meta: <String, Object?>{'reaction': reactionLabel, 'phase': 'exit'},
-        );
-      }
-    }
-
-    void apply() {
-      if (!isActive) return;
-      final next = source.value;
-      if (next == null) {
-        exitCurrent();
-        return;
-      }
-      if (hasActive && activeValue == next) return;
-      exitCurrent();
-      activeValue = next;
-      hasActive = true;
-      if (_traceEnabled) {
-        TraceLog.global.record(
-          kind: TraceEntryKind.reactionEntered,
-          label: reactionLabel,
-          detail: next,
-          ownerLabel: this.label,
-          redacted: sourceNode?.redactFromTrace ?? false,
-        );
-      }
-      if (enter == null) return;
-      try {
-        enter(next);
-      } on Object catch (error, stackTrace) {
-        report(
-          error,
-          stackTrace,
-          meta: <String, Object?>{'reaction': reactionLabel, 'phase': 'enter'},
-        );
-      }
-    }
-
-    source.addListener(apply);
-    if (_diagnostics) {
-      (_bindings ??= []).add(
-        EvidenceScopeBindingEntry(
-          kind: EvidenceScopeBindingKind.effectWhilePresent,
-          label: reactionLabel,
-          description: sourceNode?.description,
-          sourceLabel: sourceNode?.label,
-          sourceNodeId: sourceNode?.id,
-          readActive: () => hasActive,
-          readDetail: () => sourceNode?.valueDescription,
-        ),
-      );
-    }
-    (_listenableCleanups ??= []).add(() {
-      source.removeListener(apply);
-      exitCurrent();
-    });
-    apply();
+    _Effect<T>(
+      this,
+      source,
+      EvidenceScopeBindingKind.effectWhilePresent,
+      label,
+      enter,
+      exit,
+    ).start();
   }
 
   /// Subscribes to the stream returned by [stream] while [condition] is `true`.
@@ -585,121 +452,16 @@ class Scope implements EvidenceDescribable {
     String? label,
   }) {
     if (!isActive) return;
-    final reactionLabel = label ?? '${this.label}.listenWhile';
-    var active = false;
-    StreamSubscription<S>? subscription;
-
-    void cancelSubscription() {
-      final current = subscription;
-      if (current == null) return;
-      subscription = null;
-      _subscriptions?.remove(current);
-      unawaited(current.cancel());
-    }
-
-    void exitCurrent() {
-      if (!active) return;
-      active = false;
-      cancelSubscription();
-      if (_traceEnabled) {
-        TraceLog.global.record(
-          kind: TraceEntryKind.reactionExited,
-          label: reactionLabel,
-          ownerLabel: this.label,
-        );
-      }
-    }
-
-    void apply() {
-      if (!isActive) return;
-      if (!condition.value) {
-        exitCurrent();
-        return;
-      }
-      if (active) return;
-      active = true;
-      if (_traceEnabled) {
-        TraceLog.global.record(
-          kind: TraceEntryKind.reactionEntered,
-          label: reactionLabel,
-          ownerLabel: this.label,
-        );
-      }
-      final Stream<S> source;
-      try {
-        source = stream();
-      } on Object catch (error, stackTrace) {
-        report(
-          error,
-          stackTrace,
-          meta: <String, Object?>{'subscription': reactionLabel},
-        );
-        return;
-      }
-      if (!isActive || !active) return;
-      StreamSubscription<S>? created;
-      var isDone = false;
-      created = source.listen(
-        (data) {
-          if (!isActive || !active || !identical(subscription, created)) {
-            return;
-          }
-          onData(data);
-        },
-        onError: (Object error, StackTrace stackTrace) {
-          if (!isActive || !active || !identical(subscription, created)) {
-            return;
-          }
-          if (onError != null) {
-            onError(error, stackTrace);
-            return;
-          }
-          report(
-            error,
-            stackTrace,
-            meta: <String, Object?>{'subscription': reactionLabel},
-          );
-        },
-        onDone: () {
-          isDone = true;
-          if (created != null) {
-            _subscriptions?.remove(created);
-          }
-          if (identical(subscription, created)) {
-            subscription = null;
-          }
-          if (!isActive || !active) return;
-          onDone?.call();
-        },
-      );
-      if (!isActive || !active) {
-        unawaited(created.cancel());
-      } else if (!isDone) {
-        subscription = created;
-        (_subscriptions ??= []).add(created);
-      }
-    }
-
-    condition.addListener(apply);
-    if (_diagnostics) {
-      final conditionNode = FactNode.of(condition);
-      (_bindings ??= []).add(
-        EvidenceScopeBindingEntry(
-          kind: EvidenceScopeBindingKind.listenWhile,
-          label: reactionLabel,
-          description: conditionNode?.description,
-          sourceLabel: conditionNode?.label,
-          sourceNodeId: conditionNode?.id,
-          readActive: () => active,
-          readDetail: () => conditionNode?.valueDescription,
-        ),
-      );
-    }
-    (_listenableCleanups ??= []).add(() {
-      condition.removeListener(apply);
-      exitCurrent();
-    });
-    apply();
+    _StreamReaction<bool, S>(
+      this,
+      condition,
+      EvidenceScopeBindingKind.listenWhile,
+      label,
+      (_) => stream(),
+      (_, data) => onData(data),
+      onError,
+      onDone,
+    ).start();
   }
 
   /// Subscribes to the stream returned by [stream] for each non-`null` value of
@@ -714,128 +476,16 @@ class Scope implements EvidenceDescribable {
     String? label,
   }) {
     if (!isActive) return;
-    final reactionLabel = label ?? '${this.label}.listenWhilePresent';
-    final sourceNode = !_diagnostics ? null : FactNode.of(source);
-    T? activeValue;
-    var hasActive = false;
-    StreamSubscription<S>? subscription;
-
-    void cancelSubscription() {
-      final current = subscription;
-      if (current == null) return;
-      subscription = null;
-      _subscriptions?.remove(current);
-      unawaited(current.cancel());
-    }
-
-    void exitCurrent() {
-      if (!hasActive) return;
-      activeValue = null;
-      hasActive = false;
-      cancelSubscription();
-      if (_traceEnabled) {
-        TraceLog.global.record(
-          kind: TraceEntryKind.reactionExited,
-          label: reactionLabel,
-          ownerLabel: this.label,
-        );
-      }
-    }
-
-    void apply() {
-      if (!isActive) return;
-      final next = source.value;
-      if (next == null) {
-        exitCurrent();
-        return;
-      }
-      if (hasActive && activeValue == next) return;
-      exitCurrent();
-      activeValue = next;
-      hasActive = true;
-      if (_traceEnabled) {
-        TraceLog.global.record(
-          kind: TraceEntryKind.reactionEntered,
-          label: reactionLabel,
-          detail: next,
-          ownerLabel: this.label,
-          redacted: sourceNode?.redactFromTrace ?? false,
-        );
-      }
-      final Stream<S> nextStream;
-      try {
-        nextStream = stream(next);
-      } on Object catch (error, stackTrace) {
-        report(
-          error,
-          stackTrace,
-          meta: <String, Object?>{'subscription': reactionLabel},
-        );
-        return;
-      }
-      if (!isActive || !hasActive || activeValue != next) return;
-      StreamSubscription<S>? created;
-      var isDone = false;
-      created = nextStream.listen(
-        (data) {
-          final isCurrent =
-              isActive && hasActive && identical(subscription, created);
-          if (!isCurrent || activeValue != next) return;
-          onData(next, data);
-        },
-        onError: (Object error, StackTrace stackTrace) {
-          final isCurrent =
-              isActive && hasActive && identical(subscription, created);
-          if (!isCurrent || activeValue != next) return;
-          if (onError != null) {
-            onError(error, stackTrace);
-            return;
-          }
-          report(
-            error,
-            stackTrace,
-            meta: <String, Object?>{'subscription': reactionLabel},
-          );
-        },
-        onDone: () {
-          isDone = true;
-          if (created != null) {
-            _subscriptions?.remove(created);
-          }
-          if (identical(subscription, created)) {
-            subscription = null;
-          }
-          if (!isActive || !hasActive || activeValue != next) return;
-          onDone?.call();
-        },
-      );
-      if (!isActive || !hasActive || activeValue != next) {
-        unawaited(created.cancel());
-      } else if (!isDone) {
-        subscription = created;
-        (_subscriptions ??= []).add(created);
-      }
-    }
-
-    source.addListener(apply);
-    if (_diagnostics) {
-      (_bindings ??= []).add(
-        EvidenceScopeBindingEntry(
-          kind: EvidenceScopeBindingKind.listenWhilePresent,
-          label: reactionLabel,
-          description: sourceNode?.description,
-          sourceLabel: sourceNode?.label,
-          sourceNodeId: sourceNode?.id,
-          readActive: () => hasActive,
-          readDetail: () => sourceNode?.valueDescription,
-        ),
-      );
-    }
-    (_listenableCleanups ??= []).add(() {
-      source.removeListener(apply);
-      exitCurrent();
-    });
-    apply();
+    _StreamReaction<T, S>(
+      this,
+      source,
+      EvidenceScopeBindingKind.listenWhilePresent,
+      label,
+      stream,
+      onData,
+      onError,
+      onDone,
+    ).start();
   }
 
   /// Listens for changes to [source] while [condition] is `true`.
@@ -847,77 +497,34 @@ class Scope implements EvidenceDescribable {
     String? label,
   }) {
     if (!isActive) return;
-    final reactionLabel = label ?? '${this.label}.listenValueWhile';
-    var active = false;
-    void Function()? listener;
+    _ValueReaction<T>(
+      this,
+      condition,
+      label,
+      source,
+      onChanged,
+      fireImmediately,
+    ).start();
+  }
 
-    void exitCurrent() {
-      if (!active) return;
-      active = false;
-      final currentListener = listener;
-      listener = null;
-      if (currentListener != null) {
-        source.removeListener(currentListener);
-      }
-      if (_traceEnabled) {
-        TraceLog.global.record(
-          kind: TraceEntryKind.reactionExited,
-          label: reactionLabel,
-          ownerLabel: this.label,
-        );
-      }
-    }
-
-    void apply() {
-      if (!isActive) return;
-      if (!condition.value) {
-        exitCurrent();
-        return;
-      }
-      if (active) return;
-      active = true;
-      if (_traceEnabled) {
-        TraceLog.global.record(
-          kind: TraceEntryKind.reactionEntered,
-          label: reactionLabel,
-          ownerLabel: this.label,
-        );
-      }
-      void handleValue() {
-        if (!isActive || !active) return;
-        onChanged(source.value);
-      }
-
-      listener = handleValue;
-      source.addListener(handleValue);
-      if (fireImmediately) {
-        handleValue();
-      }
-    }
-
-    condition.addListener(apply);
-    if (_diagnostics) {
-      final conditionNode = FactNode.of(condition);
-      final sourceNode = FactNode.of(source);
-      (_bindings ??= []).add(
-        EvidenceScopeBindingEntry(
-          kind: EvidenceScopeBindingKind.listenValueWhile,
-          label: reactionLabel,
-          description: sourceNode?.description ?? conditionNode?.description,
-          sourceLabel: sourceNode?.label ?? conditionNode?.label,
-          sourceNodeId: sourceNode?.id ?? conditionNode?.id,
-          targetLabel: conditionNode?.label,
-          targetNodeId: conditionNode?.id,
-          readActive: () => active,
-          readDetail: () => sourceNode?.valueDescription,
-        ),
-      );
-    }
-    (_listenableCleanups ??= []).add(() {
-      condition.removeListener(apply);
-      exitCurrent();
-    });
-    apply();
+  void _timerWhile(
+    EvidenceScopeBindingKind kind,
+    ValueListenable<bool> condition,
+    Duration duration,
+    void Function() callback,
+    String? label, {
+    bool fireImmediately = false,
+  }) {
+    if (!isActive) return;
+    _TimerReaction<bool>(
+      this,
+      condition,
+      kind,
+      label,
+      (_) => callback(),
+      interval: duration,
+      fireImmediately: fireImmediately,
+    ).start();
   }
 
   /// Runs a periodic timer with interval [duration] while [condition] is
@@ -932,79 +539,14 @@ class Scope implements EvidenceDescribable {
     bool fireImmediately = false,
     String? label,
   }) {
-    if (!isActive) return;
-    final reactionLabel = label ?? '${this.label}.periodicWhile';
-    var active = false;
-    Timer? timer;
-
-    void cancelTimer() {
-      final current = timer;
-      if (current == null) return;
-      timer = null;
-      current.cancel();
-      _timers?.remove(current);
-    }
-
-    void exitCurrent() {
-      if (!active) return;
-      active = false;
-      cancelTimer();
-      if (_traceEnabled) {
-        TraceLog.global.record(
-          kind: TraceEntryKind.reactionExited,
-          label: reactionLabel,
-          ownerLabel: this.label,
-        );
-      }
-    }
-
-    void apply() {
-      if (!isActive) return;
-      if (!condition.value) {
-        exitCurrent();
-        return;
-      }
-      if (active) return;
-      active = true;
-      if (_traceEnabled) {
-        TraceLog.global.record(
-          kind: TraceEntryKind.reactionEntered,
-          label: reactionLabel,
-          ownerLabel: this.label,
-        );
-      }
-      _timers?.removeWhere((item) => !item.isActive);
-      final armed = Timer.periodic(duration, (_) {
-        if (!isActive || !active) return;
-        callback();
-      });
-      timer = armed;
-      (_timers ??= []).add(armed);
-      if (fireImmediately && isActive && active) {
-        callback();
-      }
-    }
-
-    condition.addListener(apply);
-    if (_diagnostics) {
-      final conditionNode = FactNode.of(condition);
-      (_bindings ??= []).add(
-        EvidenceScopeBindingEntry(
-          kind: EvidenceScopeBindingKind.periodicWhile,
-          label: reactionLabel,
-          description: conditionNode?.description,
-          sourceLabel: conditionNode?.label,
-          sourceNodeId: conditionNode?.id,
-          readActive: () => active,
-          readDetail: () => '${duration.inMilliseconds}ms',
-        ),
-      );
-    }
-    (_listenableCleanups ??= []).add(() {
-      condition.removeListener(apply);
-      exitCurrent();
-    });
-    apply();
+    _timerWhile(
+      EvidenceScopeBindingKind.periodicWhile,
+      condition,
+      duration,
+      callback,
+      label,
+      fireImmediately: fireImmediately,
+    );
   }
 
   /// Starts a one-shot timer for [duration] while [condition] is `true`.
@@ -1017,81 +559,13 @@ class Scope implements EvidenceDescribable {
     void Function() callback, {
     String? label,
   }) {
-    if (!isActive) return;
-    final reactionLabel = label ?? '${this.label}.delayWhile';
-    var active = false;
-    Timer? timer;
-
-    void cancelTimer() {
-      final current = timer;
-      if (current == null) return;
-      timer = null;
-      current.cancel();
-      _timers?.remove(current);
-    }
-
-    void exitCurrent() {
-      if (!active) return;
-      active = false;
-      cancelTimer();
-      if (_traceEnabled) {
-        TraceLog.global.record(
-          kind: TraceEntryKind.reactionExited,
-          label: reactionLabel,
-          ownerLabel: this.label,
-        );
-      }
-    }
-
-    void apply() {
-      if (!isActive) return;
-      if (!condition.value) {
-        exitCurrent();
-        return;
-      }
-      if (active) return;
-      active = true;
-      if (_traceEnabled) {
-        TraceLog.global.record(
-          kind: TraceEntryKind.reactionEntered,
-          label: reactionLabel,
-          ownerLabel: this.label,
-        );
-      }
-      _timers?.removeWhere((item) => !item.isActive);
-      late final Timer armed;
-      armed = Timer(duration, () {
-        _timers?.remove(armed);
-        if (identical(timer, armed)) {
-          timer = null;
-        }
-        if (!isActive || !active) return;
-        callback();
-      });
-      timer = armed;
-      (_timers ??= []).add(armed);
-    }
-
-    condition.addListener(apply);
-    if (_diagnostics) {
-      final conditionNode = FactNode.of(condition);
-      (_bindings ??= []).add(
-        EvidenceScopeBindingEntry(
-          kind: EvidenceScopeBindingKind.delayWhile,
-          label: reactionLabel,
-          description: conditionNode?.description,
-          sourceLabel: conditionNode?.label,
-          sourceNodeId: conditionNode?.id,
-          readActive: () => active,
-          readDetail: () => '${duration.inMilliseconds}ms',
-        ),
-      );
-    }
-    (_listenableCleanups ??= []).add(() {
-      condition.removeListener(apply);
-      exitCurrent();
-    });
-    apply();
+    _timerWhile(
+      EvidenceScopeBindingKind.delayWhile,
+      condition,
+      duration,
+      callback,
+      label,
+    );
   }
 
   /// Starts a one-shot timer for the interval returned by [duration] for each
@@ -1106,103 +580,14 @@ class Scope implements EvidenceDescribable {
     String? label,
   }) {
     if (!isActive) return;
-    final reactionLabel = label ?? '${this.label}.delayWhilePresent';
-    final sourceNode = !_diagnostics ? null : FactNode.of(source);
-    T? activeValue;
-    var hasActive = false;
-    Timer? timer;
-
-    void cancelTimer() {
-      final current = timer;
-      if (current == null) return;
-      timer = null;
-      current.cancel();
-      _timers?.remove(current);
-    }
-
-    void exitCurrent() {
-      if (!hasActive) return;
-      activeValue = null;
-      hasActive = false;
-      cancelTimer();
-      if (_traceEnabled) {
-        TraceLog.global.record(
-          kind: TraceEntryKind.reactionExited,
-          label: reactionLabel,
-          ownerLabel: this.label,
-        );
-      }
-    }
-
-    void apply() {
-      if (!isActive) return;
-      final next = source.value;
-      if (next == null) {
-        exitCurrent();
-        return;
-      }
-      if (hasActive && activeValue == next) return;
-      exitCurrent();
-      activeValue = next;
-      hasActive = true;
-      if (_traceEnabled) {
-        TraceLog.global.record(
-          kind: TraceEntryKind.reactionEntered,
-          label: reactionLabel,
-          detail: next,
-          ownerLabel: this.label,
-          redacted: sourceNode?.redactFromTrace ?? false,
-        );
-      }
-      final Duration? waitDuration;
-      try {
-        waitDuration = duration(next);
-      } on Object catch (error, stackTrace) {
-        report(
-          error,
-          stackTrace,
-          meta: <String, Object?>{
-            'reaction': reactionLabel,
-            'phase': 'duration',
-          },
-        );
-        return;
-      }
-      if (!isActive || !hasActive || activeValue != next) return;
-      if (waitDuration == null) return;
-      _timers?.removeWhere((item) => !item.isActive);
-      late final Timer armed;
-      armed = Timer(waitDuration, () {
-        _timers?.remove(armed);
-        if (identical(timer, armed)) {
-          timer = null;
-        }
-        if (!isActive || !hasActive || activeValue != next) return;
-        callback(next);
-      });
-      timer = armed;
-      (_timers ??= []).add(armed);
-    }
-
-    source.addListener(apply);
-    if (_diagnostics) {
-      (_bindings ??= []).add(
-        EvidenceScopeBindingEntry(
-          kind: EvidenceScopeBindingKind.delayWhilePresent,
-          label: reactionLabel,
-          description: sourceNode?.description,
-          sourceLabel: sourceNode?.label,
-          sourceNodeId: sourceNode?.id,
-          readActive: () => hasActive,
-          readDetail: () => sourceNode?.valueDescription,
-        ),
-      );
-    }
-    (_listenableCleanups ??= []).add(() {
-      source.removeListener(apply);
-      exitCurrent();
-    });
-    apply();
+    _TimerReaction<T>(
+      this,
+      source,
+      EvidenceScopeBindingKind.delayWhilePresent,
+      label,
+      callback,
+      duration: duration,
+    ).start();
   }
 
   /// Reacts synchronously to changes in the value of [source].
@@ -1216,40 +601,37 @@ class Scope implements EvidenceDescribable {
   }) {
     if (!isActive) return;
     final reactionLabel = label ?? '${this.label}.onChange';
+    final listener = _changeListener(source, handler, reactionLabel);
+    _watch(source, listener, EvidenceScopeBindingKind.onChange, reactionLabel);
+  }
+
+  void Function() _changeListener<T>(
+    ValueListenable<T> source,
+    void Function(T, T) handler,
+    String label,
+  ) {
     var previous = source.value;
-    void listener() {
+    return () {
       if (!isActive) return;
       final next = source.value;
       final was = previous;
       if (identical(was, next) || was == next) return;
       previous = next;
-      try {
-        handler(was, next);
-      } on Object catch (error, stackTrace) {
-        report(
-          error,
-          stackTrace,
-          meta: <String, Object?>{'reaction': reactionLabel},
-        );
-      }
-    }
+      _notifyChange(handler, was, next, label);
+    };
+  }
 
-    source.addListener(listener);
-    if (_diagnostics) {
-      final sourceNode = FactNode.of(source);
-      (_bindings ??= []).add(
-        EvidenceScopeBindingEntry(
-          kind: EvidenceScopeBindingKind.onChange,
-          label: reactionLabel,
-          description: sourceNode?.description,
-          sourceLabel: sourceNode?.label,
-          sourceNodeId: sourceNode?.id,
-          readActive: () => isActive,
-          readDetail: () => sourceNode?.valueDescription,
-        ),
-      );
+  void _notifyChange<T>(
+    void Function(T, T) handler,
+    T was,
+    T next,
+    String label,
+  ) {
+    try {
+      handler(was, next);
+    } on Object catch (error, stack) {
+      report(error, stack, meta: {'reaction': label});
     }
-    (_listenableCleanups ??= []).add(() => source.removeListener(listener));
   }
 
   /// Subscribes synchronously to one-off events from [channel].
@@ -1262,31 +644,35 @@ class Scope implements EvidenceDescribable {
   }) {
     if (!isActive) return;
     final handlerLabel = label ?? '${this.label}.on.${channel.label}';
-    final entry = !_diagnostics
-        ? null
-        : EvidenceScopeBindingEntry(
-            kind: EvidenceScopeBindingKind.onEvent,
-            label: handlerLabel,
-            description: channel.description,
-            sourceLabel: channel.label,
-            readActive: () => isActive,
-            readDetail: () => channel.redactFromTrace ? '<redacted>' : 'Event',
-          );
+    final entry = _eventBinding(channel, handlerLabel);
     _listen<E>(
       channel.stream,
-      (event) {
-        try {
-          handler(event);
-        } on Object catch (error, stackTrace) {
-          report(
-            error,
-            stackTrace,
-            meta: <String, Object?>{'event': handlerLabel},
-          );
-        }
-      },
-      label: handlerLabel,
+      (event) => _dispatchEvent(handler, event, handlerLabel),
       externalBinding: entry,
+      label: handlerLabel,
+    );
+  }
+
+  void _dispatchEvent<E>(void Function(E) handler, E event, String label) {
+    try {
+      handler(event);
+    } on Object catch (error, stack) {
+      report(error, stack, meta: {'event': label});
+    }
+  }
+
+  EvidenceScopeBindingEntry? _eventBinding(
+    EventChannel<Object?> channel,
+    String label,
+  ) {
+    if (!_diagnostics) return null;
+    return EvidenceScopeBindingEntry(
+      kind: EvidenceScopeBindingKind.onEvent,
+      label: label,
+      description: channel.description,
+      sourceLabel: channel.label,
+      readActive: () => isActive,
+      readDetail: () => channel.redactFromTrace ? '<redacted>' : 'Event',
     );
   }
 
@@ -1307,20 +693,29 @@ class Scope implements EvidenceDescribable {
       description: resolvedDescription,
     );
     if (_diagnostics) {
-      (_bindings ??= []).add(
-        EvidenceScopeBindingEntry(
-          kind: EvidenceScopeBindingKind.prove,
-          label: resolvedReason,
-          description: resolvedDescription,
-          targetLabel: fact.label,
-          targetNodeId: fact.node.id,
-          readActive: () => isActive && value != null && value != false,
-          readDetail: () =>
-              fact.redactFromTrace ? '<redacted>' : describeValue(value),
-        ),
-      );
+      _addProofBinding(fact, resolvedReason, resolvedDescription, value);
     }
     (_listenableCleanups ??= []).add(release);
+  }
+
+  void _addProofBinding<T>(
+    CompositeFact<T> fact,
+    String reason,
+    String? description,
+    T value,
+  ) {
+    String detail() =>
+        fact.redactFromTrace ? '<redacted>' : describeValue(value);
+    final entry = EvidenceScopeBindingEntry(
+      kind: EvidenceScopeBindingKind.prove,
+      label: reason,
+      description: description,
+      targetLabel: fact.label,
+      targetNodeId: fact.node.id,
+      readActive: () => isActive && value != null && value != false,
+      readDetail: detail,
+    );
+    (_bindings ??= []).add(entry);
   }
 
   /// Adds a reactive rule to the composite [fact] for the lifetime of this
@@ -1341,20 +736,26 @@ class Scope implements EvidenceDescribable {
       description: resolvedDescription,
     );
     if (_diagnostics) {
-      (_bindings ??= []).add(
-        EvidenceScopeBindingEntry(
-          kind: EvidenceScopeBindingKind.derive,
-          label: resolvedReason,
-          description: resolvedDescription,
-          targetLabel: fact.label,
-          targetNodeId: fact.node.id,
-          readActive: () =>
-              isActive && fact.activeHolders.contains(resolvedReason),
-          readDetail: () => fact.node.valueDescription,
-        ),
-      );
+      _addDerivationBinding(fact, resolvedReason, resolvedDescription);
     }
     (_listenableCleanups ??= []).add(release);
+  }
+
+  void _addDerivationBinding(
+    CompositeFact<Object?> fact,
+    String reason,
+    String? description,
+  ) {
+    final entry = EvidenceScopeBindingEntry(
+      kind: EvidenceScopeBindingKind.derive,
+      label: reason,
+      description: description,
+      targetLabel: fact.label,
+      targetNodeId: fact.node.id,
+      readActive: () => isActive && fact.activeHolders.contains(reason),
+      readDetail: () => fact.node.valueDescription,
+    );
+    (_bindings ??= []).add(entry);
   }
 
   /// Subscribes to [stream] and publishes the mapped values to [target].
@@ -1367,35 +768,50 @@ class Scope implements EvidenceDescribable {
     String? label,
   }) {
     if (!isActive) return;
+    void publish(S data) {
+      if (isActive) target.value = mapper(data);
+    }
+
+    void finish() {
+      if (isActive) target.value = onDone!();
+    }
+
     final bindLabel = label ?? '${this.label}.bind.${target.label}';
-    final entry = !_diagnostics
-        ? null
-        : EvidenceScopeBindingEntry(
-            kind: EvidenceScopeBindingKind.bind,
-            label: bindLabel,
-            description: target.description,
-            targetLabel: target.label,
-            targetNodeId: target.node.id,
-            readActive: () => isActive,
-            readDetail: () => target.node.valueDescription,
-          );
+    final entry = _targetBinding(target, bindLabel);
     _listen<S>(
       stream,
-      (data) {
-        if (!isActive) return;
-        target.value = mapper(data);
-      },
-      onError: onError,
-      onDone: onDone == null
-          ? null
-          : () {
-              if (isActive) {
-                target.value = onDone();
-              }
-            },
-      label: bindLabel,
+      publish,
       externalBinding: entry,
+      onError: onError,
+      onDone: onDone == null ? null : finish,
+      label: bindLabel,
     );
+  }
+
+  EvidenceScopeBindingEntry? _targetBinding(
+    Fact<Object?> target,
+    String label,
+  ) {
+    if (!_diagnostics) return null;
+    return EvidenceScopeBindingEntry(
+      kind: EvidenceScopeBindingKind.bind,
+      label: label,
+      description: target.description,
+      targetLabel: target.label,
+      targetNodeId: target.node.id,
+      readActive: () => isActive,
+      readDetail: () => target.node.valueDescription,
+    );
+  }
+
+  void _reportSubscription(
+    String label,
+    Object error,
+    StackTrace stack, [
+    void Function(Object, StackTrace)? handler,
+  ]) {
+    if (handler != null) return handler(error, stack);
+    report(error, stack, meta: {'subscription': label});
   }
 
   /// Subscribes to [stream] and cancels the subscription on scope disposal.
@@ -1423,52 +839,48 @@ class Scope implements EvidenceDescribable {
   }) {
     if (!isActive) return;
     final subLabel = label ?? '${this.label}.listen';
-    final bindingEntry = !_diagnostics
-        ? null
-        : externalBinding ??
-              EvidenceScopeBindingEntry(
-                kind: EvidenceScopeBindingKind.listen,
-                label: subLabel,
-                readActive: () => isActive,
-                readDetail: () => 'Stream',
-              );
+    void fail(Object error, StackTrace stack) {
+      if (isActive) _reportSubscription(subLabel, error, stack, onError);
+    }
+
+    void deliver(S data) {
+      if (isActive) onData(data);
+    }
+
+    // A synchronous stream can finish before listen returns its handle.
     StreamSubscription<S>? subscription;
     var isDone = false;
-    final created = stream.listen(
-      (data) {
-        if (!isActive) return;
-        onData(data);
-      },
-      onError: (Object error, StackTrace stackTrace) {
-        if (!isActive) return;
-        if (onError != null) {
-          onError(error, stackTrace);
-          return;
-        }
-        report(
-          error,
-          stackTrace,
-          meta: <String, Object?>{'subscription': subLabel},
-        );
-      },
-      onDone: () {
-        isDone = true;
-        final current = subscription;
-        if (current != null) {
-          _subscriptions?.remove(current);
-        }
-        _bindings?.remove(bindingEntry);
-        if (!isActive) return;
-        onDone?.call();
-      },
-    );
-    subscription = created;
-    if (!isActive) {
-      unawaited(created.cancel());
-    } else if (!isDone) {
-      (_subscriptions ??= []).add(created);
-      if (bindingEntry != null) (_bindings ??= []).add(bindingEntry);
+    final entry = externalBinding ?? _streamBinding(subLabel);
+    void finish() {
+      isDone = true;
+      _removeSubscription(subscription, entry);
+      if (isActive) onDone?.call();
     }
+
+    final created = stream.listen(deliver, onError: fail, onDone: finish);
+    subscription = created;
+    if (!isActive) return unawaited(created.cancel());
+    if (isDone) return;
+    (_subscriptions ??= []).add(created);
+    if (entry != null) (_bindings ??= []).add(entry);
+  }
+
+  void _removeSubscription(
+    StreamSubscription<Object?>? subscription,
+    EvidenceScopeBindingEntry? entry,
+  ) {
+    if (subscription != null) _subscriptions?.remove(subscription);
+    _bindings?.remove(entry);
+  }
+
+  EvidenceScopeBindingEntry? _streamBinding(String label) {
+    if (!_diagnostics) return null;
+    return EvidenceScopeBindingEntry(
+      kind: EvidenceScopeBindingKind.listen,
+      label: label,
+      readActive: () => isActive,
+      readDetail: () => 'Stream',
+    );
   }
 
   /// Listens for changes to [source] and removes the listener on scope
@@ -1484,25 +896,37 @@ class Scope implements EvidenceDescribable {
       onChanged(source.value);
     }
 
+    _watch(source, listener, EvidenceScopeBindingKind.listenValue);
+    if (fireImmediately) listener();
+  }
+
+  void _watch(
+    ValueListenable<Object?> source,
+    void Function() listener,
+    EvidenceScopeBindingKind kind, [
+    String? reactionLabel,
+  ]) {
     source.addListener(listener);
-    if (_diagnostics) {
-      final sourceNode = FactNode.of(source);
-      (_bindings ??= []).add(
-        EvidenceScopeBindingEntry(
-          kind: EvidenceScopeBindingKind.listenValue,
-          label: sourceNode?.label ?? '$label.listenValue',
-          description: sourceNode?.description,
-          sourceLabel: sourceNode?.label,
-          sourceNodeId: sourceNode?.id,
-          readActive: () => isActive,
-          readDetail: () => sourceNode?.valueDescription,
-        ),
-      );
-    }
+    if (_diagnostics) _addValueBinding(source, kind, reactionLabel);
     (_listenableCleanups ??= []).add(() => source.removeListener(listener));
-    if (fireImmediately) {
-      listener();
-    }
+  }
+
+  void _addValueBinding(
+    ValueListenable<Object?> source,
+    EvidenceScopeBindingKind kind,
+    String? reactionLabel,
+  ) {
+    final node = FactNode.of(source);
+    final entry = EvidenceScopeBindingEntry(
+      kind: kind,
+      label: reactionLabel ?? node?.label ?? '$label.listenValue',
+      description: node?.description,
+      sourceLabel: node?.label,
+      sourceNodeId: node?.id,
+      readActive: () => isActive,
+      readDetail: () => node?.valueDescription,
+    );
+    (_bindings ??= []).add(entry);
   }
 
   /// Starts a periodic timer that is canceled when the scope is disposed.
@@ -1515,17 +939,24 @@ class Scope implements EvidenceDescribable {
       callback();
     });
     (_timers ??= []).add(timer);
-    if (_diagnostics) {
-      (_bindings ??= []).add(
-        EvidenceScopeBindingEntry(
-          kind: EvidenceScopeBindingKind.periodic,
-          label: '$label.periodic',
-          readActive: () => timer.isActive,
-          readDetail: () => '${duration.inMilliseconds}ms',
-        ),
-      );
-    }
+    _timerBinding(EvidenceScopeBindingKind.periodic, timer, duration);
     return timer;
+  }
+
+  EvidenceScopeBindingEntry? _timerBinding(
+    EvidenceScopeBindingKind kind,
+    Timer timer,
+    Duration duration,
+  ) {
+    if (!_diagnostics) return null;
+    final entry = EvidenceScopeBindingEntry(
+      kind: kind,
+      label: '$label.${kind.shortName}',
+      readActive: () => timer.isActive,
+      readDetail: () => '${duration.inMilliseconds}ms',
+    );
+    (_bindings ??= []).add(entry);
+    return entry;
   }
 
   /// Starts a one-shot timer that is canceled on scope disposal and removed
@@ -1545,22 +976,17 @@ class Scope implements EvidenceDescribable {
     EvidenceScopeBindingEntry? bindingEntry;
     timer = Timer(duration, () {
       _timers?.remove(timer);
-      if (bindingEntry != null) {
-        _bindings?.remove(bindingEntry);
-      }
+      if (bindingEntry != null) _bindings?.remove(bindingEntry);
       if (!isActive) return;
       callback();
     });
     (_timers ??= []).add(timer);
-    if (trackBinding && _diagnostics) {
-      bindingEntry = EvidenceScopeBindingEntry(
-        kind: EvidenceScopeBindingKind.delay,
-        label: '$label.delay',
-        readActive: () => timer.isActive,
-        readDetail: () => '${duration.inMilliseconds}ms',
-      );
-      (_bindings ??= []).add(bindingEntry);
-    }
+    if (!trackBinding) return timer;
+    bindingEntry = _timerBinding(
+      EvidenceScopeBindingKind.delay,
+      timer,
+      duration,
+    );
     return timer;
   }
 
@@ -1570,7 +996,7 @@ class Scope implements EvidenceDescribable {
       _wait(key, duration, elapsed: true);
 
   /// Cancels the current wait for the given key in this scope.
-  void cancelWait(Object key) => _waits?.remove(key)?.call();
+  void cancelWait(Object key) => _waits?.remove(key)?.cancel();
 
   /// Checks the current value and waits for the first value that satisfies
   /// [matches].
@@ -1582,23 +1008,7 @@ class Scope implements EvidenceDescribable {
   }) => _wait(
     key,
     timeout,
-    subscribe: (finish, fail) {
-      void check() {
-        try {
-          if (matches(source.value)) finish(true);
-        } on Object catch (error, stackTrace) {
-          fail(error, stackTrace);
-        }
-      }
-
-      void remove() => source.removeListener(check);
-      source.addListener(check);
-      (_listenableCleanups ??= []).add(remove);
-      check();
-      return () {
-        if (_listenableCleanups?.remove(remove) == true) remove();
-      };
-    },
+    subscribe: (wait) => wait.listenValue(source, matches),
   );
 
   /// Subscribes before returning. Releases the subscription and returns `false`
@@ -1613,25 +1023,7 @@ class Scope implements EvidenceDescribable {
     key,
     timeout,
     onError: onError,
-    subscribe: (finish, fail) {
-      final subscription = source.listen(
-        (event) {
-          try {
-            if (matches(event)) finish(true);
-          } on Object catch (error, stackTrace) {
-            fail(error, stackTrace);
-          }
-        },
-        onError: fail,
-        onDone: () => finish(false),
-      );
-      (_subscriptions ??= []).add(subscription);
-      return () {
-        if (_subscriptions?.remove(subscription) == true) {
-          unawaited(subscription.cancel().onError<Object>(report));
-        }
-      };
-    },
+    subscribe: (wait) => wait.listenStream(source, matches),
   );
 
   Future<bool> _wait(
@@ -1639,60 +1031,11 @@ class Scope implements EvidenceDescribable {
     Duration? timeout, {
     bool elapsed = false,
     void Function(Object, StackTrace)? onError,
-    void Function() Function(
-      void Function(bool) finish,
-      void Function(Object, StackTrace) fail,
-    )?
-    subscribe,
+    void Function() Function(_ScopeWait)? subscribe,
   }) {
     if (!isActive) return Future<bool>.value(false);
-    final result = Completer<bool>();
-    Timer? timer;
-    void Function()? unsubscribe;
-    late final void Function() cancel;
-
-    void finish(bool matched) {
-      if (result.isCompleted) return;
-      result.complete(matched && isActive);
-      _disposeCallbacks?.remove(cancel);
-      if (key != null && identical(_waits?[key], cancel)) _waits?.remove(key);
-      if (timer != null) {
-        timer.cancel();
-        _timers?.remove(timer);
-      }
-      unsubscribe?.call();
-    }
-
-    void fail(Object error, StackTrace stackTrace) {
-      if (result.isCompleted) return;
-      finish(false);
-      onError?.call(error, stackTrace);
-    }
-
-    cancel = () => finish(false);
-    (_disposeCallbacks ??= []).add(cancel);
-    if (key != null) {
-      final previous = _waits?[key];
-      (_waits ??= {})[key] = cancel;
-      previous?.call();
-    }
-    if (result.isCompleted) return result.future;
-    try {
-      unsubscribe = subscribe?.call(finish, fail);
-      // The source may emit an event synchronously during subscription.
-      if (result.isCompleted) {
-        unsubscribe?.call();
-      } else if (timeout != null) {
-        if (timeout <= Duration.zero) {
-          finish(elapsed);
-        } else {
-          timer = _delay(timeout, () => finish(elapsed), trackBinding: false);
-        }
-      }
-    } on Object catch (error, stackTrace) {
-      fail(error, stackTrace);
-    }
-    return result.future;
+    final wait = _ScopeWait(this, key, onError);
+    return wait.start(timeout, elapsed: elapsed, subscribe: subscribe);
   }
 
   /// Registers a callback to release a resource when the scope is disposed.
@@ -1729,18 +1072,17 @@ class Scope implements EvidenceDescribable {
     final parentLabel = _traceEnabled ? _parent?.label : null;
     detachFromParent();
     final pending = _deactivateAndCleanSync();
-    _state = _ScopeState.disposed;
-    if (_diagnostics) {
-      EvidenceRegistry.instance.unregisterScope(id);
-    }
-    if (_traceEnabled) {
-      TraceLog.global.record(
-        kind: TraceEntryKind.scopeDisposed,
-        label: label,
-        ownerLabel: parentLabel,
-      );
-    }
+    _markDisposed(unregister: _diagnostics);
+    if (_traceEnabled) _traceDisposal(parentLabel);
     return pending;
+  }
+
+  void _traceDisposal(String? parentLabel) {
+    TraceLog.global.record(
+      kind: TraceEntryKind.scopeDisposed,
+      label: label,
+      ownerLabel: parentLabel,
+    );
   }
 
   Future<void>? _deactivateAndCleanSync() {
@@ -1748,67 +1090,73 @@ class Scope implements EvidenceDescribable {
     _state = _ScopeState.inactive;
     _bindings = null;
 
-    // Detach each list at its original cleanup phase. Reentrant calls see
-    // an empty collection without mutating the snapshot being drained.
+    // Reentrant calls see an empty list for the phase being drained.
+    _cancelTimers();
+    _removeListeners();
+    return _releaseResources();
+  }
+
+  void _cancelTimers() {
     final timers = _timers;
     _timers = null;
-    if (timers != null) {
-      for (final timer in timers) {
-        timer.cancel();
-      }
+    if (timers == null) return;
+    for (final timer in timers) {
+      timer.cancel();
     }
+  }
 
+  void _removeListeners() {
     final cleanups = _listenableCleanups;
     _listenableCleanups = null;
-    if (cleanups != null) {
-      for (final cleanup in cleanups) {
-        cleanup();
-      }
+    if (cleanups == null) return;
+    for (final cleanup in cleanups) {
+      cleanup();
     }
+  }
 
+  Future<void>? _releaseResources() {
     final subs = _subscriptions;
-    _subscriptions = null;
     final callbacks = _disposeCallbacks;
-    _disposeCallbacks = null;
     final childrenSnapshot = _children;
-    _children = null;
-
     if (childrenSnapshot == null && subs == null && callbacks == null) {
       return null;
     }
+    _subscriptions = null;
+    _disposeCallbacks = null;
+    _children = null;
+
     final futures = <Future<void>>[];
-    if (childrenSnapshot != null) {
-      for (final childScope in childrenSnapshot.reversed) {
-        childScope.detachFromParent();
-      }
-      for (final childScope in childrenSnapshot.reversed) {
-        futures.add(Future<void>.sync(childScope.dispose));
-      }
+    _disposeChildren(childrenSnapshot, futures);
+    for (final sub in subs ?? const <StreamSubscription<Object?>>[]) {
+      futures.add(sub.cancel());
     }
-    if (subs != null) {
-      for (final sub in subs) {
-        futures.add(sub.cancel());
-      }
-    }
-    if (callbacks != null) {
-      for (final callback in callbacks.reversed) {
-        futures.add(
-          Future<void>.sync(callback).catchError((
-            Object error,
-            StackTrace stackTrace,
-          ) {
-            report(
-              error,
-              stackTrace,
-              meta: <String, Object?>{'scope': label, 'phase': 'dispose'},
-            );
-          }),
-        );
-      }
-    }
-    if (futures.isEmpty) {
-      return null;
-    }
+    _runDisposeCallbacks(callbacks, futures);
+    if (futures.isEmpty) return null;
     return Future.wait<void>(futures);
+  }
+
+  void _disposeChildren(List<Scope>? children, List<Future<void>> futures) {
+    if (children == null) return;
+    for (final child in children.reversed) {
+      child.detachFromParent();
+    }
+    for (final child in children.reversed) {
+      futures.add(Future<void>.sync(child.dispose));
+    }
+  }
+
+  void _runDisposeCallbacks(
+    List<FutureOr<void> Function()>? callbacks,
+    List<Future<void>> futures,
+  ) {
+    if (callbacks == null) return;
+    for (final callback in callbacks.reversed) {
+      final result = Future<void>.sync(callback);
+      futures.add(result.catchError(_reportDisposal));
+    }
+  }
+
+  void _reportDisposal(Object error, StackTrace stack) {
+    report(error, stack, meta: {'scope': label, 'phase': 'dispose'});
   }
 }
