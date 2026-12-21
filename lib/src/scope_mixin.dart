@@ -45,9 +45,7 @@ mixin ScopeMixin implements Scope {
   Scope _ensureScope({Scope? initialParent}) {
     final existing = _scope;
     if (existing != null) {
-      if (initialParent != null) {
-        existing.attachToParent(initialParent);
-      }
+      if (initialParent != null) existing.attachToParent(initialParent);
       return existing;
     }
     final created = Scope.delegate(
@@ -64,19 +62,23 @@ mixin ScopeMixin implements Scope {
     }
     try {
       if (initialParent != null) created.attachToParent(initialParent);
-      final facts = buildFacts();
-      for (final fact in facts) {
-        created.onDispose(fact.dispose);
-      }
-      for (final fact in facts) {
-        fact.keepAlive();
-      }
+      _registerFacts(created);
       mount();
       return created;
     } on Object {
       // Do not leave a partially initialized scope in the tree.
       unawaited(Future<void>.sync(created.dispose));
       rethrow;
+    }
+  }
+
+  void _registerFacts(Scope scope) {
+    final facts = buildFacts();
+    for (final fact in facts) {
+      scope.onDispose(fact.dispose);
+    }
+    for (final fact in facts) {
+      fact.keepAlive();
     }
   }
 

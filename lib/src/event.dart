@@ -39,17 +39,21 @@ final class EventChannel<E> implements EvidenceDescribable {
   void emit(E event, {String? source}) {
     if (_isDisposed) return;
     if (Evidence.diagnostics.isFull && TraceLog.global.enabled) {
-      TraceLog.global.record(
-        kind: TraceEntryKind.eventEmitted,
-        label: label,
-        detail: event,
-        ownerLabel: source,
-        redacted: redactFromTrace,
-      );
+      _trace(event, source);
     }
     if (_controller.hasListener) {
       _controller.add(event);
     }
+  }
+
+  void _trace(E event, String? source) {
+    TraceLog.global.record(
+      kind: TraceEntryKind.eventEmitted,
+      label: label,
+      detail: event,
+      ownerLabel: source,
+      redacted: redactFromTrace,
+    );
   }
 
   /// Closes the channel. Calling this again is safe.

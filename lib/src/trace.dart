@@ -99,11 +99,11 @@ final class TraceLog {
     final description = redacted ? '<redacted>' : describeValue(detail);
     if (!enabled || generation != _generation) return;
     final entry = TraceEntry(
+      detail: description,
       id: _nextId++,
       timestamp: DateTime.now(),
       kind: kind,
       label: label,
-      detail: description,
       ownerLabel: ownerLabel,
     );
     if (_entries.length == capacity) _entries.removeFirst();

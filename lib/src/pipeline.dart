@@ -23,7 +23,6 @@ EventTransformer<E, R> restartable<E, R>() => _merge(_Mode.restartable);
 enum _Mode { concurrent, droppable, restartable }
 
 EventTransformer<E, R> _merge<E, R>(_Mode mode) => (source, process) {
-  late StreamSubscription<E> input;
   final running = <StreamSubscription<R>>{};
   final output = StreamController<R>();
   var done = false;
@@ -32,39 +31,40 @@ EventTransformer<E, R> _merge<E, R>(_Mode mode) => (source, process) {
     if (done && running.isEmpty && !output.isClosed) unawaited(output.close());
   }
 
+  void subscribe(E event) {
+    late StreamSubscription<R> sub;
+    void remove() {
+      running.remove(sub);
+      finish();
+    }
+
+    sub = process(
+      event,
+    ).listen(output.add, onError: output.addError, onDone: remove);
+    running.add(sub);
+  }
+
   void start(E event) {
-    if (running.isNotEmpty) {
-      if (mode == _Mode.droppable) return;
-      if (mode == _Mode.restartable) {
-        unawaited(running.single.cancel().catchError(output.addError));
-        running.clear();
-      }
+    if (running.isNotEmpty && mode == _Mode.droppable) return;
+    if (running.isNotEmpty && mode == _Mode.restartable) {
+      unawaited(running.single.cancel().catchError(output.addError));
+      running.clear();
     }
     try {
-      late StreamSubscription<R> sub;
-      sub = process(event).listen(
-        output.add,
-        onError: output.addError,
-        onDone: () {
-          running.remove(sub);
-          finish();
-        },
-      );
-      running.add(sub);
+      subscribe(event);
     } on Object catch (error, stack) {
       output.addError(error, stack);
     }
   }
 
+  void sourceDone() {
+    done = true;
+    finish();
+  }
+
+  late StreamSubscription<E> input;
   output.onListen = () {
-    input = source.listen(
-      start,
-      onError: output.addError,
-      onDone: () {
-        done = true;
-        finish();
-      },
-    );
+    input = source.listen(start, onError: output.addError, onDone: sourceDone);
   };
   output.onCancel = () async {
     await Future.wait([
@@ -120,25 +120,25 @@ final class Pipeline {
     required EventTransformer<Object?, Object?> transformer,
     this.debugLabel,
   }) {
-    final source = _input.stream.map((context) {
-      scheduleMicrotask(() {
-        if (!context._started) context.cancel();
-      });
-      return context;
-    });
-    _subscription =
-        transformer(
-          source,
-          (event) => switch (event) {
-            PipelineEventContext operation => operation._process(),
-            _ => throw StateError('Expected a pipeline operation'),
-          },
-        ).listen(
-          (_) {},
-          onError: _stop,
-          onDone: _stop,
-        );
+    final source = _input.stream.map(_checkDelivery);
+    _subscription = transformer(source, _processEvent).listen(
+      (_) {},
+      onError: _stop,
+      onDone: _stop,
+    );
   }
+
+  static PipelineEventContext _checkDelivery(PipelineEventContext context) {
+    scheduleMicrotask(() {
+      if (!context._started) context.cancel();
+    });
+    return context;
+  }
+
+  static Stream<Object?> _processEvent(Object? event) => switch (event) {
+    PipelineEventContext operation => operation._process(),
+    _ => throw StateError('Expected a pipeline operation'),
+  };
 
   /// The pipeline name used for diagnostics.
   final String? debugLabel;
@@ -156,32 +156,49 @@ final class Pipeline {
     String? debugLabel,
   }) {
     if (_input.isClosed) return Future.error(StateError('Pipeline disposed'));
-    final result = Completer<R>();
     late final PipelineEventContext context;
-
+    final result = Completer<R>();
     void finish(Object? error, StackTrace? stack, [R? value]) {
       if (!_pending.remove(context)) return;
       context._close();
-      if (error != null) {
-        result.completeError(error, stack);
-      } else if (value case final R typed) {
-        result.complete(typed);
-      } else {
-        result.completeError(const PipelineCancelled());
-      }
+      _complete(result, error, stack, value);
     }
 
-    context = PipelineEventContext._(() async {
-      if (!context.isActive) return;
-      try {
-        finish(null, null, await task(context));
-      } on Object catch (error, stack) {
-        finish(error, stack);
-      }
-    }, finish);
+    context = PipelineEventContext._(
+      () => _execute(context, task, finish),
+      finish,
+    );
     _pending.add(context);
     _input.add(context);
     return result.future;
+  }
+
+  static void _complete<R>(
+    Completer<R> result,
+    Object? error,
+    StackTrace? stack,
+    R? value,
+  ) {
+    if (error != null) {
+      result.completeError(error, stack);
+    } else if (value case final R typed) {
+      result.complete(typed);
+    } else {
+      result.completeError(const PipelineCancelled());
+    }
+  }
+
+  static Future<void> _execute<R>(
+    PipelineEventContext context,
+    Future<R> Function(PipelineEventContext) task,
+    void Function(Object?, StackTrace?, [R?]) finish,
+  ) async {
+    if (!context.isActive) return;
+    try {
+      finish(null, null, await task(context));
+    } on Object catch (error, stack) {
+      finish(error, stack);
+    }
   }
 
   void _stop([Object? error, StackTrace? stack]) {
