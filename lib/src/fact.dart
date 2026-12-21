@@ -36,6 +36,14 @@ sealed class _Target {
 }
 
 final class _FanOut implements _Target {
+  _FanOut(_Rule<Object?> first, _Rule<Object?> second) {
+    rules.add(first);
+    rules.add(second);
+  }
+
+  _Target remove(_Rule<Object?> rule) =>
+      rules.remove(rule) && rules.length == 1 ? rules.single : this;
+
   final rules = Set<_Rule<Object?>>.identity();
 
   @override
@@ -97,6 +105,9 @@ sealed class Fact<T> implements ValueListenable<T>, EvidenceDescribable {
   );
 
   /// Creates a rule with named checks and external [ValueListenable] inputs.
+  ///
+  /// Unlike [optional], this propagates [MissingFactSignal] when a required
+  /// input is absent. Use [FactReader.watch] for nullable inputs instead.
   static DerivedFact<T> explained<T>(
     T Function(FactReader facts) compute, {
     String label = 'explained',
@@ -122,6 +133,10 @@ sealed class Fact<T> implements ValueListenable<T>, EvidenceDescribable {
     equality,
     missing: () => null,
   );
+
+  void _initDiagnostics() {
+    if (Evidence.diagnostics.isEnabled) _details = _FactDetails(this);
+  }
 
   /// Combines active grounds or returns [empty] if none are active.
   static CompositeFact<T> compose<T>({
@@ -154,22 +169,14 @@ sealed class Fact<T> implements ValueListenable<T>, EvidenceDescribable {
   );
 
   @override
-  final String label;
-  @override
-  final String? description;
+  T get value {
+    _refresh();
+    _reader?._track(this);
+    return _value;
+  }
 
   /// Whether to omit the value from traces and explanations.
   bool get redactFromTrace => _state.has(_FactState.redacted);
-  final bool Function(T, T)? _equality;
-  late T _value;
-  int _revision = 0;
-  _FactState _state;
-  bool get _disposed => _state.has(_FactState.disposed);
-  void Function()? _listener;
-  List<void Function()>? _otherListeners;
-  _Target? _dependents;
-  _Publication<T>? _pending;
-  _FactDetails? _details;
 
   /// Whether the value is computed from other sources.
   bool get isDerived => false;
@@ -192,6 +199,10 @@ sealed class Fact<T> implements ValueListenable<T>, EvidenceDescribable {
   /// Whether this node has any listeners or active dependents.
   bool get hasListeners => _listener != null || _dependents != null;
 
+  void _refresh() {}
+  void _activate() {}
+  void _deactivate() {}
+
   /// The number of changes recorded while diagnostics were enabled.
   int get changeCount => _details?.changes ?? 0;
 
@@ -201,6 +212,7 @@ sealed class Fact<T> implements ValueListenable<T>, EvidenceDescribable {
   /// Node metadata. With diagnostics off, this is created only on request.
   FactNode get node => (_details ??= _FactDetails(this)).node;
 
+  bool get _disposed => _state.has(_FactState.disposed);
   bool get _live => hasListeners;
   bool get _initialized => true;
   bool get _register => !_state.has(_FactState.unregistered);
@@ -211,21 +223,6 @@ sealed class Fact<T> implements ValueListenable<T>, EvidenceDescribable {
 
   /// Labels of the active grounds for a composite fact.
   List<String> get activeHolders => const [];
-
-  void _initDiagnostics() {
-    if (Evidence.diagnostics.isEnabled) _details = _FactDetails(this);
-  }
-
-  @override
-  T get value {
-    _refresh();
-    _reader?._track(this);
-    return _value;
-  }
-
-  void _refresh() {}
-  void _activate() {}
-  void _deactivate() {}
 
   /// Keeps the derived rule active until [dispose].
   void keepAlive() {}
@@ -275,28 +272,20 @@ sealed class Fact<T> implements ValueListenable<T>, EvidenceDescribable {
   void _attach(_Rule<Object?> dependent) {
     if (_disposed) return;
     if (!_live) _activate();
-    switch (_dependents) {
-      case null:
-        _dependents = dependent;
-      case final _Rule<Object?> first:
-        if (identical(first, dependent)) return;
-        final targets = _FanOut();
-        targets.rules
-          ..add(first)
-          ..add(dependent);
-        _dependents = targets;
-      case _FanOut(:final rules):
-        rules.add(dependent);
+    final targets = _dependents;
+    if (targets == null) {
+      _dependents = dependent;
+    } else if (targets is _FanOut) {
+      targets.rules.add(dependent);
+    } else if (!identical(targets, dependent)) {
+      _dependents = _FanOut(targets as _Rule<Object?>, dependent);
     }
   }
 
   void _detach(_Rule<Object?> dependent) {
     final targets = _dependents;
     if (targets is _FanOut) {
-      final rules = targets.rules;
-      if (rules.remove(dependent) && rules.length == 1) {
-        _dependents = rules.single;
-      }
+      _dependents = targets.remove(dependent);
     } else if (identical(targets, dependent)) {
       _dependents = null;
       if (!_live) _deactivate();
@@ -333,12 +322,16 @@ sealed class Fact<T> implements ValueListenable<T>, EvidenceDescribable {
     _state = _state.withFlags(_FactState.sharedListeners);
     try {
       first();
-      for (final listener in others) {
-        if (_disposed) break;
-        listener();
-      }
+      _notifyRemaining(others);
     } finally {
       _state = _state.without(_FactState.sharedListeners);
+    }
+  }
+
+  void _notifyRemaining(List<void Function()> others) {
+    for (final listener in others) {
+      if (_disposed) break;
+      listener();
     }
   }
 
@@ -356,6 +349,21 @@ sealed class Fact<T> implements ValueListenable<T>, EvidenceDescribable {
       metadata.node.dispose();
     }
   }
+
+  @override
+  final String label;
+  @override
+  final String? description;
+
+  late T _value;
+  int _revision = 0;
+  _FactState _state;
+  final bool Function(T, T)? _equality;
+  void Function()? _listener;
+  List<void Function()>? _otherListeners;
+  _Target? _dependents;
+  _Publication<T>? _pending;
+  _FactDetails? _details;
 }
 
 /// A mutable source that can be exposed as a [Fact] or [ValueListenable].
@@ -378,23 +386,28 @@ final class MutableFact<T> extends Fact<T> {
     _checkWrite();
     // With no dependent rules, there is nothing to reconcile. Reentrant
     // writes from a listener still go through the shared queue.
-    if (_dependents == null && _depth == 0 && !_flushing && _details == null) {
+    if (_dependents == null &&
+        _batchDepth == 0 &&
+        !_flushing &&
+        _details == null) {
       if (_same(_value, next)) return;
       _value = next;
       _revision++;
-      if (_listener != null) {
-        _flushing = true;
-        try {
-          _notify();
-        } finally {
-          _flushing = false;
-          _flush();
-        }
-      }
+      if (_listener != null) _notifyImmediately();
       return;
     }
     _accept(next);
     _flush();
+  }
+
+  void _notifyImmediately() {
+    _flushing = true;
+    try {
+      _notify();
+    } finally {
+      _flushing = false;
+      _flush();
+    }
   }
 
   /// Updates the source based on its current value.

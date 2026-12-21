@@ -12,12 +12,6 @@ final class MissingFactSignal implements Exception {
   String toString() => 'MissingFactSignal($label)';
 }
 
-// Only full, unredacted evaluations need explanation storage.
-final class _Explanation {
-  List<FactDependencyRef>? refs;
-  List<EvidenceCondition>? checks;
-}
-
 /// Tracks dependencies and conditions for one evaluation. Do not reuse it.
 final class FactReader {
   FactReader._(bool redact)
@@ -26,6 +20,7 @@ final class FactReader {
           : null;
 
   final _Explanation? _explanation;
+
   // Most rules are unary or binary. Keep these links in read order and
   // allocate an identity map only for additional distinct sources.
   ValueListenable<Object?>? _first;
@@ -63,19 +58,22 @@ final class FactReader {
   }
 
   void _describe(Object? value, FactNode? node, String? label) {
-    (_explanation!.refs ??= []).add(
+    (_explanation!.refs ??= []).add(_reference(value, node, label));
+  }
+
+  FactDependencyRef _reference(Object? value, FactNode? node, String? label) =>
       FactDependencyRef(
         label: label ?? node?.label ?? 'external',
         description: node?.description,
         node: node,
-        valueDescription: node?.redactFromTrace == true
-            ? '<redacted>'
-            : value == null
-            ? 'absent'
-            : untracked(() => describeValue(value)),
+        valueDescription: _describeInput(value, node),
         isPresent: _present(value),
-      ),
-    );
+      );
+
+  String _describeInput(Object? value, FactNode? node) {
+    if (node?.redactFromTrace == true) return '<redacted>';
+    if (value == null) return 'absent';
+    return untracked(() => describeValue(value));
   }
 
   /// Tracks an external [ValueListenable] as a dependency.
@@ -85,9 +83,7 @@ final class FactReader {
     if (source case final Fact<T> fact) {
       if (_explanation == null || label == null) return fact.value;
       fact._refresh();
-      if (!_contains(source)) {
-        _describe(fact._value, fact.node, label);
-      }
+      if (!_contains(source)) _describe(fact._value, fact.node, label);
       _remember(source, fact._revision);
       return fact._value;
     }
@@ -104,23 +100,24 @@ final class FactReader {
     final value = watch(source, label: label);
     if (value != null) return value;
     throw MissingFactSignal(
-      label ??
-          switch (source) {
-            Fact<Object?> fact => fact.label,
-            _ => '$T',
-          },
+      label ?? (source is Fact<T?> ? source.label : '$T'),
     );
   }
 
   /// Returns [condition] and records the reason only for the inspector.
   bool check(String name, bool condition, {String? detail}) {
-    if (_explanation != null) {
-      (_explanation.checks ??= []).add(
-        EvidenceCondition(name: name, isSatisfied: condition, detail: detail),
-      );
-    }
+    if (_explanation == null) return condition;
+    (_explanation.checks ??= []).add(
+      EvidenceCondition(name: name, isSatisfied: condition, detail: detail),
+    );
     return condition;
   }
+}
+
+// Only full, unredacted evaluations need explanation storage.
+final class _Explanation {
+  List<FactDependencyRef>? refs;
+  List<EvidenceCondition>? checks;
 }
 
 /// A lazy rule with dynamic dependencies and a cached result.
@@ -138,6 +135,8 @@ sealed class _Rule<T> extends Fact<T> implements _Target {
 
   FactReader? _last;
   int _checkedIn = -1;
+  T _evaluate(FactReader reader);
+
   bool get _dirty => _state.has(_FactState.dirty);
   @override
   bool get _initialized => _revision != 0;
@@ -151,8 +150,6 @@ sealed class _Rule<T> extends Fact<T> implements _Target {
       _last?._explanation?.checks ?? const [];
   @override
   String? get _missingLabel => _last?._missing;
-
-  T _evaluate(FactReader reader);
 
   @override
   void keepAlive() {
@@ -199,10 +196,9 @@ sealed class _Rule<T> extends Fact<T> implements _Target {
       return true;
     }
     final more = last._more;
-    if (more != null) {
-      for (final source in more.keys) {
-        if (_inputChanged(source, more[source]!)) return true;
-      }
+    if (more == null) return false;
+    for (final source in more.keys) {
+      if (_inputChanged(source, more[source]!)) return true;
     }
     return false;
   }
@@ -233,25 +229,27 @@ sealed class _Rule<T> extends Fact<T> implements _Target {
     _state = _state.withFlags(_FactState.evaluating);
     final previous = _reader;
     try {
-      if (_inputsChanged()) {
-        final next = _reader = FactReader._(redactFromTrace);
-        final result = _evaluate(next);
-        _reader = previous;
-        if (_live) _sync(_last, next);
-        _last = next;
-        if (!_initialized) {
-          _value = result;
-          _revision = 1;
-        } else {
-          _accept(result);
-        }
-      }
+      if (_inputsChanged()) _recompute(previous);
       _state = _state.without(_FactState.dirty | _FactState.force);
       if (_walking) _checkedIn = _walk;
     } finally {
       if (startWalk) _walking = false;
       _reader = previous;
       _state = _state.without(_FactState.evaluating);
+    }
+  }
+
+  void _recompute(FactReader? previous) {
+    final next = _reader = FactReader._(redactFromTrace);
+    final result = _evaluate(next);
+    _reader = previous;
+    if (_live) _sync(_last, next);
+    _last = next;
+    if (!_initialized) {
+      _value = result;
+      _revision = 1;
+    } else {
+      _accept(result);
     }
   }
 
@@ -278,21 +276,18 @@ sealed class _Rule<T> extends Fact<T> implements _Target {
     if (second == null) return;
     if (other == null || !other._contains(second)) _link(second, attach);
     final more = inputs._more;
-    if (more != null) {
-      for (final source in more.keys) {
-        if (other == null || !other._contains(source)) _link(source, attach);
-      }
+    if (more == null) return;
+    for (final source in more.keys) {
+      if (other == null || !other._contains(source)) _link(source, attach);
     }
   }
 
   void _link(ValueListenable<Object?> source, bool attach) {
     if (source is Fact<Object?>) {
-      if (attach) {
-        source._attach(this);
-      } else {
-        source._detach(this);
-      }
-    } else if (attach) {
+      if (attach) return source._attach(this);
+      return source._detach(this);
+    }
+    if (attach) {
       source.addListener(_externalChanged);
     } else {
       source.removeListener(_externalChanged);

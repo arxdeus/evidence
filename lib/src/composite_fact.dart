@@ -8,6 +8,28 @@ final class _Ground<T> {
   T value;
   bool included = true;
   bool get active => included && _present(value);
+
+  void refresh(T empty) {
+    final derivation = rule;
+    if (derivation == null) return;
+    final result = derivation.value;
+    included = result != null;
+    value = result ?? empty;
+  }
+
+  FactGroundMeta metadata(bool redactFromTrace) => FactGroundMeta(
+    reason: reason,
+    description: description,
+    isActive: active,
+    isDerivation: rule != null,
+    valueDescription: describe(redactFromTrace),
+    derivationNode: rule?.node,
+  );
+
+  String describe(bool redact) {
+    if (redact) return '<redacted>';
+    return included ? describeValue(value) : 'absent';
+  }
 }
 
 /// A value built from independent grounds that can be withdrawn individually.
@@ -71,16 +93,18 @@ final class CompositeFact<T> extends _Rule<T> {
       _state = _state.withFlags(_FactState.force | _FactState.dirty);
       rethrow;
     }
-    return () {
-      if (_disposed) return;
-      _checkWrite();
-      if (!_items.remove(ground)) return;
-      try {
-        _changed();
-      } finally {
-        ground.rule?.dispose();
-      }
-    };
+    return () => _remove(ground);
+  }
+
+  void _remove(_Ground<T> ground) {
+    if (_disposed) return;
+    _checkWrite();
+    if (!_items.remove(ground)) return;
+    try {
+      _changed();
+    } finally {
+      ground.rule?.dispose();
+    }
   }
 
   void _changed() {
@@ -94,11 +118,7 @@ final class CompositeFact<T> extends _Rule<T> {
     if (_items.isEmpty) return _empty;
     final values = <T>[];
     for (final ground in _items) {
-      if (ground.rule case final rule?) {
-        final result = rule.value;
-        ground.included = result != null;
-        ground.value = result ?? _empty;
-      }
+      ground.refresh(_empty);
       if (ground.included) values.add(ground.value);
     }
     return values.isEmpty ? _empty : _combine(values);
@@ -107,10 +127,11 @@ final class CompositeFact<T> extends _Rule<T> {
   @override
   List<String> get activeHolders {
     _refresh();
-    return [
-      for (final item in _items)
-        if (item.active) item.reason,
-    ];
+    final holders = <String>[];
+    for (final item in _items) {
+      if (item.active) holders.add(item.reason);
+    }
+    return holders;
   }
 
   @override
@@ -125,19 +146,7 @@ final class CompositeFact<T> extends _Rule<T> {
 
   @override
   List<FactGroundMeta> get _grounds => [
-    for (final item in _items)
-      FactGroundMeta(
-        reason: item.reason,
-        description: item.description,
-        isActive: item.active,
-        isDerivation: item.rule != null,
-        valueDescription: redactFromTrace
-            ? '<redacted>'
-            : item.included
-            ? describeValue(item.value)
-            : 'absent',
-        derivationNode: item.rule?.node,
-      ),
+    for (final item in _items) item.metadata(redactFromTrace),
   ];
 
   @override
