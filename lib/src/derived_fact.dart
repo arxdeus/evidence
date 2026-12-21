@@ -173,12 +173,7 @@ sealed class _Rule<T> extends Fact<T> {
       _state = _state.withFlags(_FactState.queued);
       _invalid.addLast(this);
     }
-    final targets = _dependents;
-    if (targets != null) {
-      for (final other in targets) {
-        other._invalidate();
-      }
-    }
+    _invalidateDependents();
   }
 
   bool _inputsChanged() {

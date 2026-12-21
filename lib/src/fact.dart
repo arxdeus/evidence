@@ -24,6 +24,7 @@ extension type const _FactState(int value) {
   static const evaluating = 1 << 5;
   static const queued = 1 << 6;
   static const keepAlive = 1 << 7;
+  static const sharedListeners = 1 << 8;
 
   bool has(int flags) => value & flags == flags;
   _FactState withFlags(int flags) => _FactState(value | flags);
@@ -150,6 +151,8 @@ sealed class Fact<T> implements ValueListenable<T>, EvidenceDescribable {
   _FactState _state;
   bool get _disposed => _state.has(_FactState.disposed);
   List<void Function()>? _listeners;
+  // Only one of these is populated. Chains need no identity sets.
+  _Rule<Object?>? _dependent;
   Set<_Rule<Object?>>? _dependents;
   _Publication<T>? _pending;
   _FactDetails? _details;
@@ -165,10 +168,13 @@ sealed class Fact<T> implements ValueListenable<T>, EvidenceDescribable {
 
   /// The number of direct listeners and active dependent facts.
   int get listenerCount =>
-      (_listeners?.length ?? 0) + (_dependents?.length ?? 0);
+      (_listeners?.length ?? 0) +
+      (_dependent != null ? 1 : _dependents?.length ?? 0);
 
   /// Whether this node has any listeners or active dependents.
-  bool get hasListeners => _listeners != null || _dependents != null;
+  bool get hasListeners => _listeners != null || _hasDependents;
+
+  bool get _hasDependents => _dependent != null || _dependents != null;
 
   /// The number of changes recorded while diagnostics were enabled.
   int get changeCount => _details?.changes ?? 0;
@@ -208,15 +214,26 @@ sealed class Fact<T> implements ValueListenable<T>, EvidenceDescribable {
   /// Keeps the derived rule active until [dispose].
   void keepAlive() {}
 
+  // Writes from callbacks are queued, so only one snapshot can be in use.
+  // Detach it on the first edit, not on every publication.
+  void _detachListenerSnapshot() {
+    if (!_state.has(_FactState.sharedListeners)) return;
+    _state = _state.without(_FactState.sharedListeners);
+    final listeners = _listeners;
+    if (listeners != null) _listeners = List.of(listeners);
+  }
+
   @override
   void addListener(void Function() listener) {
     if (_disposed) return;
     if (!_live) _activate();
+    _detachListenerSnapshot();
     (_listeners ??= []).add(listener);
   }
 
   @override
   void removeListener(void Function() listener) {
+    _detachListenerSnapshot();
     final listeners = _listeners;
     if (listeners == null || !listeners.remove(listener)) return;
     if (listeners.isEmpty) {
@@ -229,14 +246,30 @@ sealed class Fact<T> implements ValueListenable<T>, EvidenceDescribable {
   void _attach(_Rule<Object?> dependent) {
     if (_disposed) return;
     if (!_live) _activate();
-    (_dependents ??= Set.identity()).add(dependent);
+    final many = _dependents;
+    if (many != null) {
+      many.add(dependent);
+      return;
+    }
+    final first = _dependent;
+    if (first == null) {
+      _dependent = dependent;
+    } else if (!identical(first, dependent)) {
+      _dependents = Set<_Rule<Object?>>.identity()
+        ..add(first)
+        ..add(dependent);
+      _dependent = null;
+    }
   }
 
   void _detach(_Rule<Object?> dependent) {
-    final dependents = _dependents;
-    if (dependents == null || !dependents.remove(dependent)) return;
-    if (dependents.isEmpty) {
+    final many = _dependents;
+    if (many != null) {
+      if (!many.remove(dependent) || many.length > 1) return;
+      _dependent = many.single;
       _dependents = null;
+    } else if (identical(_dependent, dependent)) {
+      _dependent = null;
       if (!_live) _deactivate();
     }
   }
@@ -253,6 +286,11 @@ sealed class Fact<T> implements ValueListenable<T>, EvidenceDescribable {
       final publication = _pending = _Publication(this, previous);
       _publications.addLast(publication);
     }
+    _invalidateDependents();
+  }
+
+  void _invalidateDependents() {
+    _dependent?._invalidate();
     final targets = _dependents;
     if (targets != null) {
       for (final target in targets) {
@@ -265,9 +303,14 @@ sealed class Fact<T> implements ValueListenable<T>, EvidenceDescribable {
     final listeners = _listeners;
     if (listeners == null) return;
     if (listeners.length == 1) return listeners.first();
-    for (final listener in List.of(listeners)) {
-      if (_disposed) break;
-      listener();
+    _state = _state.withFlags(_FactState.sharedListeners);
+    try {
+      for (final listener in listeners) {
+        if (_disposed) break;
+        listener();
+      }
+    } finally {
+      _state = _state.without(_FactState.sharedListeners);
     }
   }
 
@@ -277,6 +320,7 @@ sealed class Fact<T> implements ValueListenable<T>, EvidenceDescribable {
     _state = _state.withFlags(_FactState.disposed);
     _listeners = null;
     _pending = null;
+    _dependent = null;
     _dependents = null;
     final metadata = _details;
     if (metadata != null) {
@@ -306,7 +350,7 @@ final class MutableFact<T> extends Fact<T> {
     _checkWrite();
     // With no dependent rules, there is nothing to reconcile. Reentrant
     // writes from a listener still go through the shared queue.
-    if (_dependents == null && _depth == 0 && !_flushing && _details == null) {
+    if (!_hasDependents && _depth == 0 && !_flushing && _details == null) {
       if (_same(_value, next)) return;
       _value = next;
       _revision++;

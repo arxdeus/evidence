@@ -55,7 +55,10 @@ void _notifications() {
       ..removeListener(first)
       ..removeListener(added)
       ..removeListener(added)
-      ..addListener(source.dispose)
+      ..addListener(() {
+        source.dispose();
+        source.removeListener(second);
+      })
       ..addListener(second);
   });
   _check(!source.isDisposed && calls.isEmpty, 'cancel pending publication');
