@@ -82,7 +82,7 @@ final class FactReader {
   /// For facts, reading `.value` is enough.
   T watch<T>(ValueListenable<T> source, {String? label}) {
     if (!identical(_reader, this)) throw StateError('Inactive FactReader');
-    if (source case Fact<T> fact) {
+    if (source case final Fact<T> fact) {
       if (_explanation == null || label == null) return fact.value;
       fact._refresh();
       if (!_contains(source)) {

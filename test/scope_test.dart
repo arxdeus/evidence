@@ -77,17 +77,15 @@ Future<void> teardown(bool full) async {
   });
   check(scope.bindings.length == (full ? 4 : 0), 'Binding diagnostics');
   final pending = scope.dispose();
-  check(
-    pending is Future<void> && scope.isDisposed && scope.dispose() == null,
-    'Async disposal state',
-  );
+  if (pending is! Future<void>) throw StateError('Expected async disposal');
+  check(scope.isDisposed && scope.dispose() == null, 'Async disposal state');
   check(
     log.join(',') ==
         'exit:false:false:false,exit2,second:true,first,cancel,callback,late',
     'Cleanup order: $log',
   );
   var done = false;
-  final completion = (pending as Future<void>).then((_) => done = true);
+  final completion = pending.then((_) => done = true);
   await Future<void>.delayed(Duration.zero);
   check(
     !done && log.last == 'error:dispose',

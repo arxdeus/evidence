@@ -9,3 +9,6 @@ environment:
 dependencies:
   listen: ^1.0.1
   meta: ^1.17.0
+
+dev_dependencies:
+  arxdeus_lints: ^1.0.0

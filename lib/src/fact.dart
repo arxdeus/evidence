@@ -1,13 +1,12 @@
 import 'dart:collection';
 import 'dart:developer' show log;
 
-import 'package:listen/listen.dart';
-
 import 'package:evidence/src/describable.dart';
 import 'package:evidence/src/diagnostics.dart';
 import 'package:evidence/src/inspector.dart';
 import 'package:evidence/src/provenance.dart';
 import 'package:evidence/src/trace.dart';
+import 'package:listen/listen.dart';
 
 part 'package:evidence/src/composite_fact.dart';
 part 'package:evidence/src/derived_fact.dart';
@@ -279,7 +278,7 @@ sealed class Fact<T> implements ValueListenable<T>, EvidenceDescribable {
     switch (_dependents) {
       case null:
         _dependents = dependent;
-      case _Rule<Object?> first:
+      case final _Rule<Object?> first:
         if (identical(first, dependent)) return;
         final targets = _FanOut();
         targets.rules
@@ -295,8 +294,9 @@ sealed class Fact<T> implements ValueListenable<T>, EvidenceDescribable {
     final targets = _dependents;
     if (targets is _FanOut) {
       final rules = targets.rules;
-      if (rules.remove(dependent) && rules.length == 1)
+      if (rules.remove(dependent) && rules.length == 1) {
         _dependents = rules.single;
+      }
     } else if (identical(targets, dependent)) {
       _dependents = null;
       if (!_live) _deactivate();

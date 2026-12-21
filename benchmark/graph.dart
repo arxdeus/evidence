@@ -70,7 +70,7 @@ void _measure(String name, int Function() step) {
   }
   times.sort();
   final ns = times[times.length ~/ 2] * 1000 / iterations;
-  print('$name: ${ns.toStringAsFixed(1)} ns/op ($checksum)');
+  stdout.writeln('$name: ${ns.toStringAsFixed(1)} ns/op ($checksum)');
 }
 
 void _memory(String kind) {
@@ -87,5 +87,5 @@ void _memory(String kind) {
   final rss = ProcessInfo.currentRss;
   // Use the entire graph after sampling to keep all objects reachable.
   final checksum = objects.fold<int>(0, (n, item) => n + item.label.length);
-  print('$count $kind: $rss bytes RSS ($checksum)');
+  stdout.writeln('$count $kind: $rss bytes RSS ($checksum)');
 }

@@ -1628,11 +1628,7 @@ class Scope implements EvidenceDescribable {
       (_subscriptions ??= []).add(subscription);
       return () {
         if (_subscriptions?.remove(subscription) == true) {
-          unawaited(
-            subscription.cancel().catchError(
-              (Object error, StackTrace stack) => report(error, stack),
-            ),
-          );
+          unawaited(subscription.cancel().onError<Object>(report));
         }
       };
     },
@@ -1777,8 +1773,9 @@ class Scope implements EvidenceDescribable {
     final childrenSnapshot = _children;
     _children = null;
 
-    if (childrenSnapshot == null && subs == null && callbacks == null)
+    if (childrenSnapshot == null && subs == null && callbacks == null) {
       return null;
+    }
     final futures = <Future<void>>[];
     if (childrenSnapshot != null) {
       for (final childScope in childrenSnapshot.reversed) {

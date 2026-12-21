@@ -2,8 +2,10 @@ import 'package:evidence/src/describable.dart';
 import 'package:evidence/src/diagnostics.dart';
 import 'package:evidence/src/inspector.dart';
 import 'package:listen/listen.dart';
+import 'package:meta/meta.dart';
 
 /// A named check performed while computing a derived fact.
+@immutable
 final class EvidenceCondition {
   /// Creates a condition record.
   const EvidenceCondition({
@@ -255,8 +257,8 @@ final class FactNode implements EvidenceDescribable {
     required this.isComposite,
     required this.redactFromTrace,
     required String Function() readValueDescription,
-    String Function()? readErrorState,
     required bool Function() readIsPresent,
+    String Function()? readErrorState,
     this.description,
     List<FactDependencyRef> Function()? readDependencies,
     List<EvidenceCondition> Function()? readConditions,

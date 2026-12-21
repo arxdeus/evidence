@@ -1,5 +1,6 @@
 // Run with `dart run test/graph_test.dart`. Checks also run in AOT builds.
 import 'package:evidence/evidence.dart';
+import 'package:meta/meta.dart';
 
 void _check(bool ok, String message) {
   if (!ok) throw StateError(message);
@@ -21,7 +22,6 @@ void main() {
   _externalInputs();
   _errors();
   _diagnostics();
-  print('Graph checks passed');
 }
 
 void _notifications() {
@@ -145,10 +145,12 @@ void _switchInputs() {
 }
 
 // Deliberately equal but not identical. Tracking must use identity.
+@immutable
 final class _External implements ValueListenable<int> {
-  _External(this.value);
+  _External(this._read);
+  final int Function() _read;
   @override
-  int value;
+  int get value => _read();
   final listeners = <void Function()>[];
   @override
   void addListener(void Function() listener) => listeners.add(listener);
@@ -161,9 +163,11 @@ final class _External implements ValueListenable<int> {
 }
 
 void _externalInputs() {
-  final a = _External(1);
-  final b = _External(2);
-  final c = _External(3);
+  var bValue = 2;
+  var cValue = 3;
+  final a = _External(() => 1);
+  final b = _External(() => bValue);
+  final c = _External(() => cValue);
   final more = Fact.source(false);
   late FactReader saved;
   final sum = Fact.explained((r) {
@@ -172,13 +176,13 @@ void _externalInputs() {
     return pair + (more.value ? r.watch(c) : 0);
   });
   _check(sum.value == 3, 'external input');
-  b.value = 7;
+  bValue = 7;
   _check(sum.value == 8, 'poll unversioned inputs');
   final inactive = saved;
   sum.keepAlive();
   _throws<StateError>(() => inactive.watch(a));
   more.value = true;
-  c.value = 5;
+  cValue = 5;
   c.listeners.single();
   _check(sum.value == 13, 'external invalidation');
   more.value = false;

@@ -36,18 +36,21 @@ final class Diagnostics {
 }
 
 /// Graph settings for the current isolate.
-abstract final class Evidence {
-  static Diagnostics _diagnostics = const Diagnostics.disabled();
+final class Evidence {
+  Evidence._();
+
+  static final _current = Evidence._();
+  Diagnostics _diagnostics = const Diagnostics.disabled();
 
   /// The current mode. Diagnostics are disabled by default.
-  static Diagnostics get diagnostics => _diagnostics;
+  static Diagnostics get diagnostics => _current._diagnostics;
 
   /// Call this before building the graph. Reconfiguring clears the registry
   /// and history without registering existing nodes again.
   static void configure({required Diagnostics diagnostics}) {
     RangeError.checkNotNegative(diagnostics.historyLimit, 'historyLimit');
     RangeError.checkNotNegative(diagnostics.traceCapacity, 'traceCapacity');
-    _diagnostics = diagnostics;
+    _current._diagnostics = diagnostics;
     EvidenceRegistry.instance.resetDiagnostics();
     FactNode.resetAttachments();
     TraceLog.global

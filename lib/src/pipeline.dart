@@ -135,7 +135,7 @@ final class Pipeline {
           },
         ).listen(
           (_) {},
-          onError: (Object error, StackTrace stack) => _stop(error, stack),
+          onError: _stop,
           onDone: _stop,
         );
   }
