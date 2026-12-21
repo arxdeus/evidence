@@ -1,0 +1,91 @@
+// Compile with `dart compile exe benchmark/graph.dart -o build/graph`.
+// Run without arguments for throughput, or with `pairs` or `scopes` in a
+// fresh process for a coarse resident-memory comparison on the same host.
+import 'dart:io';
+
+import 'package:evidence/evidence.dart';
+
+void main(List<String> args) {
+  if (args.isNotEmpty) {
+    _memory(args.single);
+    return;
+  }
+  for (final count in [1, 8]) {
+    final source = Fact.source(0);
+    var calls = 0;
+    for (var i = 0; i < count; i++) {
+      source.addListener(() => calls++);
+    }
+    _measure('$count listeners', () => ++source.value);
+    if (calls != count * source.value) throw StateError('Lost notification');
+  }
+
+  final input = Fact.source(0);
+  final left = Fact.derived(() => input.value + 1);
+  final right = Fact.derived(() => input.value * 2);
+  final sum = Fact.derived(() => left.value + right.value);
+  _measure('lazy diamond', () {
+    input.value++;
+    return sum.value;
+  });
+  sum.keepAlive();
+  _measure('live diamond', () {
+    input.value++;
+    return sum.value;
+  });
+
+  final selector = Fact.source(0);
+  final inputs = List.generate(8, Fact.source);
+  final selected = Fact.derived(() => inputs[selector.value % 8].value)
+    ..keepAlive();
+  _measure('switch input', () {
+    selector.value++;
+    return selected.value;
+  });
+  selected.dispose();
+  final total = Fact.derived(() {
+    var result = 0;
+    for (final source in inputs) {
+      result += source.value;
+    }
+    return result;
+  })..keepAlive();
+  _measure('8 inputs', () {
+    inputs.first.value++;
+    return total.value;
+  });
+}
+
+void _measure(String name, int Function() step) {
+  const iterations = 100000;
+  final times = <int>[];
+  var checksum = 0;
+  for (var run = 0; run < 8; run++) {
+    final watch = Stopwatch()..start();
+    for (var i = 0; i < iterations; i++) {
+      checksum += step();
+    }
+    watch.stop();
+    if (run > 0) times.add(watch.elapsedMicroseconds);
+  }
+  times.sort();
+  final ns = times[times.length ~/ 2] * 1000 / iterations;
+  print('$name: ${ns.toStringAsFixed(1)} ns/op ($checksum)');
+}
+
+void _memory(String kind) {
+  const count = 150000;
+  final objects = switch (kind) {
+    'pairs' => List.generate(count, (i) {
+      final a = Fact.source(i);
+      final b = Fact.source(1);
+      return Fact.derived(() => a.value + b.value)..keepAlive();
+    }),
+    'scopes' => List.generate(count, (_) => Scope(label: 'empty')),
+    _ => throw ArgumentError.value(kind),
+  };
+  final rss = ProcessInfo.currentRss;
+  // Use the entire graph after sampling to keep all objects reachable.
+  final checksum = objects.fold<int>(0, (n, item) => n + item.label.length);
+  print('$count $kind: $rss bytes RSS ($checksum)');
+}
