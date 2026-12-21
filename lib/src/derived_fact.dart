@@ -99,9 +99,12 @@ final class FactReader {
   T require<T extends Object>(ValueListenable<T?> source, {String? label}) {
     final value = watch(source, label: label);
     if (value != null) return value;
-    throw MissingFactSignal(
-      label ?? (source is Fact<T?> ? source.label : '$T'),
-    );
+    if (label != null) throw MissingFactSignal(label);
+    final missing = switch (source) {
+      Fact<Object?> fact => fact.label,
+      _ => '$T',
+    };
+    throw MissingFactSignal(missing);
   }
 
   /// Returns [condition] and records the reason only for the inspector.

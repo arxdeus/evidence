@@ -277,8 +277,8 @@ sealed class Fact<T> implements ValueListenable<T>, EvidenceDescribable {
       _dependents = dependent;
     } else if (targets is _FanOut) {
       targets.rules.add(dependent);
-    } else if (!identical(targets, dependent)) {
-      _dependents = _FanOut(targets as _Rule<Object?>, dependent);
+    } else if (targets is _Rule<Object?> && !identical(targets, dependent)) {
+      _dependents = _FanOut(targets, dependent);
     }
   }
 
