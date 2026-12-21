@@ -1,6 +1,7 @@
 import 'package:evidence/src/describable.dart';
 import 'package:evidence/src/diagnostics.dart';
 import 'package:evidence/src/inspector.dart';
+
 import 'package:listen/listen.dart';
 import 'package:meta/meta.dart';
 
@@ -143,30 +144,16 @@ final class EvidenceFactGroundSnapshot implements EvidenceDescribable {
   final ProvenanceNode? derivationProvenance;
 }
 
-/// A node in the `why` or `whyNot` explanation tree.
-final class ProvenanceNode implements EvidenceDescribable {
-  /// Creates an explanation node.
-  ProvenanceNode({
+abstract class _ExplanationValue implements EvidenceDescribable {
+  const _ExplanationValue({
     required this.nodeId,
     required this.label,
     required this.valueDescription,
     required this.isPresent,
     required this.isDerived,
     required this.isComposite,
-    required List<String> holders,
-    required List<EvidenceCondition> conditions,
-    required this.missingLabel,
-    required List<ProvenanceNode> children,
     this.description,
-    this.listenerCount = 0,
-    this.changeCount = 0,
-    this.lastChangedAt,
-    List<EvidenceFactGroundSnapshot> grounds =
-        const <EvidenceFactGroundSnapshot>[],
-  }) : holders = List<String>.unmodifiable(holders),
-       conditions = List<EvidenceCondition>.unmodifiable(conditions),
-       children = List<ProvenanceNode>.unmodifiable(children),
-       grounds = List<EvidenceFactGroundSnapshot>.unmodifiable(grounds);
+  });
 
   /// The node ID (`null` for an external `ValueListenable`).
   final int? nodeId;
@@ -190,6 +177,33 @@ final class ProvenanceNode implements EvidenceDescribable {
 
   /// Whether the node is composite (`Fact.any` or `Fact.compose`).
   final bool isComposite;
+}
+
+/// A node in the `why` or `whyNot` explanation tree.
+final class ProvenanceNode extends _ExplanationValue {
+  /// Creates an explanation node.
+  ProvenanceNode({
+    required super.nodeId,
+    required super.label,
+    required super.valueDescription,
+    required super.isPresent,
+    required super.isDerived,
+    required super.isComposite,
+
+    required List<String> holders,
+    required List<EvidenceCondition> conditions,
+    required this.missingLabel,
+    required List<ProvenanceNode> children,
+    super.description,
+    this.listenerCount = 0,
+    this.changeCount = 0,
+    this.lastChangedAt,
+    List<EvidenceFactGroundSnapshot> grounds =
+        const <EvidenceFactGroundSnapshot>[],
+  }) : holders = List<String>.unmodifiable(holders),
+       conditions = List<EvidenceCondition>.unmodifiable(conditions),
+       children = List<ProvenanceNode>.unmodifiable(children),
+       grounds = List<EvidenceFactGroundSnapshot>.unmodifiable(grounds);
 
   /// The active grounds of the composite fact.
   final List<String> holders;
@@ -220,50 +234,82 @@ final class ProvenanceNode implements EvidenceDescribable {
     if (missingLabel case final missing?) {
       return 'Missing required input: $missing';
     }
-    final failed = <String>[
-      for (final condition in conditions)
-        if (!condition.isSatisfied) condition.name,
-    ];
+    final failed = <String>[];
+    for (final condition in conditions) {
+      if (!condition.isSatisfied) failed.add(condition.name);
+    }
     if (failed.isNotEmpty) {
       return 'Unmet conditions: ${failed.join(', ')}';
     }
-    if (isComposite && holders.isNotEmpty) {
-      return 'Supported by: ${holders.join(', ')}';
-    }
-    if (isComposite) {
-      return 'No active grounds (total rules: ${grounds.length})';
-    }
-    if (isDerived && children.isNotEmpty) {
-      final checksSummary = conditions.isEmpty
-          ? 'no checks'
-          : 'all checks passed (${conditions.length})';
-      return 'Derived fact (sources: ${children.length}, $checksSummary)';
-    }
-    if (isDerived) {
-      return 'Derived fact';
-    }
+    if (isComposite) return _supportSummary;
+    if (isDerived) return _derivationSummary;
     return 'Base fact (changes: $changeCount, listeners: $listenerCount)';
   }
+
+  String get _supportSummary {
+    if (holders.isEmpty) {
+      return 'No active grounds (total rules: ${grounds.length})';
+    }
+    return 'Supported by: ${holders.join(', ')}';
+  }
+
+  String get _derivationSummary {
+    if (children.isEmpty) return 'Derived fact';
+    final checksSummary = conditions.isEmpty
+        ? 'no checks'
+        : 'all checks passed (${conditions.length})';
+    return 'Derived fact (sources: ${children.length}, $checksSummary)';
+  }
+}
+
+abstract class _FactIdentity implements EvidenceDescribable {
+  const _FactIdentity({
+    required this.label,
+    required this.isDerived,
+    required this.isComposite,
+    required this.redactFromTrace,
+    this.description,
+  });
+
+  /// A human-readable name for the fact.
+  @override
+  final String label;
+
+  /// A brief description of what the fact represents.
+  @override
+  final String? description;
+
+  /// Whether the fact is derived.
+  final bool isDerived;
+
+  /// Whether the fact is composite.
+  final bool isComposite;
+
+  /// Whether to hide the value in the trace and inspector.
+  final bool redactFromTrace;
 }
 
 /// Diagnostic metadata attached to a `ValueListenable` via [Expando].
 ///
 /// Holds no strong references to facts and requires neither `is` nor `as`.
-final class FactNode implements EvidenceDescribable {
+final class FactNode extends _FactIdentity {
   /// Creates a fact metadata node.
   FactNode({
-    required this.label,
-    required this.isDerived,
-    required this.isComposite,
-    required this.redactFromTrace,
+    required super.label,
+    required super.isDerived,
+    required super.isComposite,
+    required super.redactFromTrace,
+
     required String Function() readValueDescription,
     required bool Function() readIsPresent,
     String Function()? readErrorState,
-    this.description,
+    super.description,
+
     List<FactDependencyRef> Function()? readDependencies,
     List<EvidenceCondition> Function()? readConditions,
     String? Function()? readMissingLabel,
     List<String> Function()? readHolders,
+
     int Function()? readListenerCount,
     bool Function()? readIsLive,
     int Function()? readChangeCount,
@@ -274,10 +320,12 @@ final class FactNode implements EvidenceDescribable {
        _readValueDescription = readValueDescription,
        _readErrorState = readErrorState,
        _readIsPresent = readIsPresent,
+
        _readDependencies = readDependencies,
        _readConditions = readConditions,
        _readMissingLabel = readMissingLabel,
        _readHolders = readHolders,
+
        _readListenerCount = readListenerCount,
        _readIsLive = readIsLive,
        _readChangeCount = readChangeCount,
@@ -286,7 +334,9 @@ final class FactNode implements EvidenceDescribable {
        _refreshForInspection = refreshForInspection;
 
   static int _nextId = 1;
+
   static Expando<FactNode> _nodes = Expando<FactNode>('evidence.factNode');
+  static final _identifier = RegExp(r'^[A-Za-z_][A-Za-z_]*(?:\.[a-z_]+)*$');
 
   /// Clears bindings from the previous graph when settings change.
   static void resetAttachments() {
@@ -314,25 +364,6 @@ final class FactNode implements EvidenceDescribable {
   /// The unique node ID.
   final int id;
 
-  /// A human-readable name for the fact.
-  @override
-  final String label;
-
-  /// A brief description of what the fact represents.
-  @override
-  final String? description;
-
-  /// Whether the fact is derived.
-  final bool isDerived;
-
-  /// Whether the fact is composite.
-  final bool isComposite;
-
-  /// Whether to hide the value in the trace and inspector.
-  final bool redactFromTrace;
-
-  static final _identifier = RegExp(r'^[A-Za-z_][A-Za-z_]*(?:\.[a-z_]+)*$');
-
   /// A technical label without parameters or device IDs.
   late final String errorLabel =
       !redactFromTrace && label.length <= 120 && _identifier.hasMatch(label)
@@ -347,26 +378,18 @@ final class FactNode implements EvidenceDescribable {
 
   String Function()? _readValueDescription;
   bool Function()? _readIsPresent;
-  List<FactDependencyRef> Function()? _readDependencies;
-  List<EvidenceCondition> Function()? _readConditions;
-  String? Function()? _readMissingLabel;
-  List<String> Function()? _readHolders;
-  int Function()? _readListenerCount;
-  bool Function()? _readIsLive;
-  int Function()? _readChangeCount;
-  DateTime? Function()? _readLastChangedAt;
-  List<FactGroundMeta> Function()? _readGroundMetas;
-  void Function()? _refreshForInspection;
 
   /// Releases closures that capture the owning `Fact` or `Store` on disposal.
   void dispose() {
     _readErrorState = null;
     _readValueDescription = null;
     _readIsPresent = null;
+
     _readDependencies = null;
     _readConditions = null;
     _readMissingLabel = null;
     _readHolders = null;
+
     _readListenerCount = null;
     _readIsLive = null;
     _readChangeCount = null;
@@ -374,6 +397,8 @@ final class FactNode implements EvidenceDescribable {
     _readGroundMetas = null;
     _refreshForInspection = null;
   }
+
+  void Function()? _refreshForInspection;
 
   /// Refreshes lazy metadata before building a snapshot or explanation.
   void refresh() {
@@ -390,32 +415,50 @@ final class FactNode implements EvidenceDescribable {
   /// Whether the fact is currently present.
   bool get isPresent => _readIsPresent?.call() ?? false;
 
+  List<FactDependencyRef> Function()? _readDependencies;
+
   /// The current list of dependencies.
   List<FactDependencyRef> get dependencies =>
       _readDependencies?.call() ?? const <FactDependencyRef>[];
+
+  List<EvidenceCondition> Function()? _readConditions;
 
   /// The current conditions from `facts.check(...)`.
   List<EvidenceCondition> get conditions =>
       _readConditions?.call() ?? const <EvidenceCondition>[];
 
+  String? Function()? _readMissingLabel;
+
   /// The missing required input (`null` if all are present).
   String? get missingLabel => _readMissingLabel?.call();
+
+  List<String> Function()? _readHolders;
 
   /// The active grounds of the composite fact.
   List<String> get holders => _readHolders?.call() ?? const <String>[];
 
+  int Function()? _readListenerCount;
+
   /// The number of active listeners on the fact.
   int get listenerCount => _readListenerCount?.call() ?? 0;
+
+  bool Function()? _readIsLive;
 
   /// Whether the value is current without recomputation, even with no
   /// UI listeners.
   bool get isLive => !isDerived || (_readIsLive?.call() ?? listenerCount > 0);
 
+  int Function()? _readChangeCount;
+
   /// The number of changes to the fact since its creation.
   int get changeCount => _readChangeCount?.call() ?? 0;
 
+  DateTime? Function()? _readLastChangedAt;
+
   /// The time the fact last changed.
   DateTime? get lastChangedAt => _readLastChangedAt?.call();
+
+  List<FactGroundMeta> Function()? _readGroundMetas;
 
   /// Metadata for all grounds of the composite fact (`prove` and `derive`).
   List<FactGroundMeta> get groundMetas =>
