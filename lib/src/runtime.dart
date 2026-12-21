@@ -41,13 +41,17 @@ void _checkWrite() {
   }
 }
 
-// Recompute both branches of a diamond before notifying listeners.
-// A listener may write to another source, so restore consistency before
-// sending the next notification.
 void _flush() {
   if (_depth != 0 || _flushing || (_invalid.isEmpty && _publications.isEmpty)) {
     return;
   }
+  _drainQueues();
+}
+
+// Recompute both branches of a diamond before notifying listeners.
+// A listener may write to another source, so restore consistency before
+// sending the next notification.
+void _drainQueues() {
   _flushing = true;
   (Object, StackTrace)? failure;
   try {

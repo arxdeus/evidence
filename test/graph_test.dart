@@ -64,6 +64,24 @@ void _notifications() {
   _check(!source.isDisposed && calls.isEmpty, 'cancel pending publication');
   source.value = 5;
   _check(source.isDisposed && calls.isEmpty, 'stop delivery on disposal');
+
+  final once = Fact.source(0);
+  void head() {
+    calls.add('head');
+    once.removeListener(head);
+    once.value++;
+  }
+
+  void tail() {
+    calls.add('tail');
+    if (calls.length == 3) once.removeListener(tail);
+  }
+
+  once
+    ..addListener(head)
+    ..addListener(tail)
+    ..value = 1;
+  _check(calls.join() == 'headtailtail' && !once.hasListeners, 'self removal');
 }
 
 void _diamond() {

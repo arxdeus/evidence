@@ -126,7 +126,7 @@ final class FactReader {
 /// A lazy rule with dynamic dependencies and a cached result.
 /// Without listeners, it checks input versions on read instead of subscribing
 /// to inputs. It reads unversioned external listenables again on each pass.
-sealed class _Rule<T> extends Fact<T> {
+sealed class _Rule<T> extends Fact<T> implements _Target {
   _Rule._(
     super.label,
     super.description,
@@ -180,6 +180,7 @@ sealed class _Rule<T> extends Fact<T> {
     _flush();
   }
 
+  @override
   void _invalidate() {
     if (_disposed || _state.has(_FactState.dirty | _FactState.queued)) return;
     _state = _state.withFlags(_FactState.dirty);
@@ -187,7 +188,7 @@ sealed class _Rule<T> extends Fact<T> {
       _state = _state.withFlags(_FactState.queued);
       _invalid.addLast(this);
     }
-    _invalidateDependents();
+    _dependents?._invalidate();
   }
 
   bool _inputsChanged() {
