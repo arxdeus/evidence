@@ -1,0 +1,152 @@
+part of 'package:evidence/src/fact.dart';
+
+final class _Ground<T> {
+  _Ground(this.reason, this.description, this.value, [this.rule]);
+  final String reason;
+  final String? description;
+  final DerivedFact<T?>? rule;
+  T value;
+  bool included = true;
+  bool get active => included && _present(value);
+}
+
+/// A value built from independent grounds that can be withdrawn individually.
+/// The composite and its rules share the same graph as [Fact.derived].
+final class CompositeFact<T> extends _Rule<T> {
+  CompositeFact._(
+    this._empty,
+    this._combine,
+    super.label,
+    super.description,
+    super.redactFromTrace,
+    super._equality,
+  ) : super._() {
+    _initDiagnostics();
+    keepAlive();
+  }
+
+  final T _empty;
+  final T Function(Iterable<T>) _combine;
+  final _items = <_Ground<T>>[];
+
+  @override
+  bool get isComposite => true;
+
+  /// Adds a contribution until the first call to the returned function.
+  void Function() addProof(
+    T value, {
+    required String reason,
+    String? description,
+  }) => _add(_Ground<T>(reason, description, value));
+
+  /// Adds a rule. A `null` result temporarily withdraws its contribution.
+  void Function() addDerivation(
+    T? Function(FactReader facts) compute, {
+    required String reason,
+    String? description,
+  }) {
+    if (_disposed) return () {};
+    _checkWrite();
+    final rule = DerivedFact<T?>._(
+      compute,
+      '$label.$reason',
+      description,
+      redactFromTrace,
+      null,
+      missing: () => null,
+      register: false,
+    );
+    return _add(_Ground<T>(reason, description, _empty, rule));
+  }
+
+  void Function() _add(_Ground<T> ground) {
+    if (_disposed) return () {};
+    _checkWrite();
+    _items.add(ground);
+    try {
+      _changed();
+    } on Object {
+      _items.remove(ground);
+      ground.rule?.dispose();
+      _force = _dirty = true;
+      rethrow;
+    }
+    return () {
+      if (_disposed) return;
+      _checkWrite();
+      if (!_items.remove(ground)) return;
+      try {
+        _changed();
+      } finally {
+        ground.rule?.dispose();
+      }
+    };
+  }
+
+  void _changed() {
+    _force = true;
+    _invalidate();
+    _flush();
+  }
+
+  @override
+  T _evaluate(FactReader reader) {
+    if (_items.isEmpty) return _empty;
+    final values = <T>[];
+    for (final ground in _items) {
+      if (ground.rule case final rule?) {
+        final result = rule.value;
+        ground.included = result != null;
+        ground.value = result ?? _empty;
+      }
+      if (ground.included) values.add(ground.value);
+    }
+    return values.isEmpty ? _empty : _combine(values);
+  }
+
+  @override
+  List<String> get activeHolders {
+    _refresh();
+    return [
+      for (final item in _items)
+        if (item.active) item.reason,
+    ];
+  }
+
+  @override
+  List<FactDependencyRef> get _dependencies => [
+    for (final item in _items) ...?item.rule?._dependencies,
+  ];
+
+  @override
+  List<EvidenceCondition> get _conditions => [
+    for (final item in _items) ...?item.rule?._conditions,
+  ];
+
+  @override
+  List<FactGroundMeta> get _grounds => [
+    for (final item in _items)
+      FactGroundMeta(
+        reason: item.reason,
+        description: item.description,
+        isActive: item.active,
+        isDerivation: item.rule != null,
+        valueDescription: redactFromTrace
+            ? '<redacted>'
+            : item.included
+            ? describeValue(item.value)
+            : 'absent',
+        derivationNode: item.rule?.node,
+      ),
+  ];
+
+  @override
+  void dispose() {
+    if (_disposed) return;
+    super.dispose();
+    for (final ground in _items) {
+      ground.rule?.dispose();
+    }
+    _items.clear();
+  }
+}

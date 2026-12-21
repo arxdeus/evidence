@@ -1,0 +1,11 @@
+name: evidence
+description: Reactive facts, scoped effects and opt-in provenance for Dart.
+version: 0.1.0
+publish_to: none
+
+environment:
+  sdk: ^3.11.0
+
+dependencies:
+  listen: ^1.0.1
+  meta: ^1.17.0
