@@ -21,6 +21,9 @@ void main(List<String> args) {
     if (calls != count * source.value) throw StateError('Lost notification');
   }
 
+  _events();
+  _lifetimes();
+
   final input = scope.source(0);
   final left = scope.derived(() => input.value + 1);
   final right = scope.derived(() => input.value * 2);
@@ -54,6 +57,32 @@ void main(List<String> args) {
   _measure('8 inputs', () {
     inputs.first.value++;
     return total.value;
+  });
+}
+
+void _events() {
+  for (final count in [1, 8]) {
+    final event = Scope().event<int>();
+    var calls = 0;
+    for (var i = 0; i < count; i++) {
+      event.stream.listen((_) => calls++);
+    }
+    _measure('emit to $count', () {
+      event.emit(1);
+      return calls;
+    });
+  }
+}
+
+void _lifetimes() {
+  final root = Scope();
+  _measure('scope lifetime', () {
+    final scope = root.child();
+    final fact = scope.source(0);
+    scope.onChange(fact, (_, _) {});
+    fact.value = 1;
+    scope.dispose();
+    return fact.value;
   });
 }
 
