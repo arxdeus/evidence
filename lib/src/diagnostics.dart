@@ -1,4 +1,5 @@
 import 'package:evidence/src/inspector.dart';
+import 'package:evidence/src/observer.dart';
 import 'package:evidence/src/provenance.dart';
 import 'package:evidence/src/trace.dart';
 
@@ -44,6 +45,10 @@ final class Evidence {
 
   /// The current mode. Diagnostics are disabled by default.
   static Diagnostics get diagnostics => _current._diagnostics;
+
+  /// The shared observer for facts and pipelines, independent of tracing.
+  static FlowObserver? get observer => Pureflow.observer;
+  static set observer(FlowObserver? value) => Pureflow.observer = value;
 
   /// Call this before building the graph. Reconfiguring clears the registry
   /// and history without registering existing nodes again.

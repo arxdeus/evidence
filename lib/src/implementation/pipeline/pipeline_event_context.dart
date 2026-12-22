@@ -1,0 +1,152 @@
+import 'dart:async';
+
+import 'package:evidence/src/internal/pipeline/task_stream.dart';
+import 'package:evidence/src/pipeline.dart' show PipelineCancelled;
+import 'package:meta/meta.dart';
+
+/// Provides access to the cancellation state of a pipeline task.
+///
+/// [PipelineEventContext] is the primary way for tasks running in a `Pipeline`
+/// to check whether they should continue execution or abort early. This enables
+/// cooperative cancellation where long-running tasks can periodically check
+/// their status and exit gracefully.
+///
+/// ## Usage Pattern
+///
+/// Tasks should check [isActive] before and during expensive operations:
+///
+/// ```dart
+/// await pipeline.run((context) async {
+///   // Check before starting
+///   if (!context.isActive) return null;
+///
+///   final data = await expensiveFetch();
+///
+///   // Check after each async operation
+///   if (!context.isActive) return null;
+///
+///   return processData(data);
+/// });
+/// ```
+///
+/// ## Cancellation Reasons
+///
+/// A task becomes inactive when:
+/// 1. The pipeline is forcibly disposed or the task arrives after shutdown.
+/// 2. A newer task supersedes this one under the restartable strategy.
+/// 3. The pipeline cancels the task explicitly.
+///
+/// ## Properties
+///
+/// - [isActive]: Combined check - task not cancelled AND pipeline active
+///
+/// ## Example with Loop
+///
+/// ```dart
+/// await pipeline.run((context) async {
+///   final results = <Item>[];
+///
+///   for (final id in itemIds) {
+///     // Exit loop early if cancelled
+///     if (!context.isActive) break;
+///
+///     final item = await fetchItem(id);
+///     results.add(item);
+///   }
+///
+///   return results;
+/// });
+/// ```
+final class PipelineEventContext {
+  /// Creates a new pipeline event context.
+  @internal
+  PipelineEventContext({
+    required this.task,
+    required this.completer,
+    required TaskStream taskStream,
+    bool acceptsNull = false,
+  }) : _taskStream = taskStream,
+       _acceptsNull = acceptsNull;
+
+  /// The async task function to be executed.
+  @internal
+  final Future<Object?> Function(PipelineEventContext context) task;
+
+  /// The completer that will be completed with the task's result.
+  @internal
+  final Completer<Object?> completer;
+
+  final TaskStream _taskStream;
+  final bool _acceptsNull;
+
+  bool _isCancelled = false;
+
+  /// Returns whether this task is still active and should continue execution.
+  ///
+  /// A task is active when:
+  /// - It has not been cancelled
+  /// - The pipeline has not been disposed
+  ///
+  /// Tasks should check this property:
+  /// - Before starting expensive operations
+  /// - After each `await` in long-running operations
+  /// - In loop iterations when processing multiple items
+  ///
+  /// ## Returns
+  /// `true` if the task should continue, `false` if it should abort.
+  ///
+  /// ## Example
+  /// ```dart
+  /// await pipeline.run((context) async {
+  ///   for (var i = 0; i < 1000; i++) {
+  ///     if (!context.isActive) {
+  ///       print('Cancelled at iteration $i');
+  ///       return null;
+  ///     }
+  ///     await processItem(i);
+  ///   }
+  ///   return 'Completed all items';
+  /// });
+  /// ```
+  ///
+  /// ## Thread Safety
+  ///
+  /// This property can be safely read at any time during task execution.
+  /// The value may change from `true` to `false` between reads if the
+  /// pipeline is disposed or the task is cancelled.
+  @pragma('vm:prefer-inline')
+  bool get isActive => !_isCancelled && _taskStream.isActive;
+
+  /// Marks a running task inactive without replacing its result.
+  @internal
+  @pragma('vm:prefer-inline')
+  void cancel() => _isCancelled = true;
+
+  /// Runs a task submitted after shutdown with an inactive context.
+  @internal
+  Future<void> completeCancelled() async {
+    cancel();
+    if (completer.isCompleted) return;
+    try {
+      final result = await Future<Object?>.sync(() => task(this));
+      if (!completer.isCompleted) completer.complete(result);
+    } on Object catch (error, stackTrace) {
+      if (!completer.isCompleted) completer.completeError(error, stackTrace);
+    }
+  }
+
+  /// Settles a queued task discarded by forced disposal without invoking it.
+  @internal
+  void discardQueued() {
+    cancel();
+    if (completer.isCompleted) return;
+    if (_acceptsNull) {
+      completer.complete();
+    } else {
+      // Forced disposal may discard fire-and-forget tasks. Suppress only
+      // unhandled cancellation errors, preserving the error for awaiters.
+      completer.future.ignore();
+      completer.completeError(const PipelineCancelled());
+    }
+  }
+}

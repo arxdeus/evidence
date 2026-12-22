@@ -90,7 +90,7 @@ final class CompositeFact<T> extends _Rule<T> {
     } on Object {
       _items.remove(ground);
       ground.rule?.dispose();
-      _state = _state.withFlags(_FactState.force | _FactState.dirty);
+      _status |= _forceBit | _dirtyBit;
       rethrow;
     }
     return () => _remove(ground);
@@ -108,13 +108,13 @@ final class CompositeFact<T> extends _Rule<T> {
   }
 
   void _changed() {
-    _state = _state.withFlags(_FactState.force);
-    _invalidate();
-    _flush();
+    _status |= _forceBit;
+    _markDirty();
+    _flushIfReady();
   }
 
   @override
-  T _evaluate(FactReader reader) {
+  T _evaluate(FactReader? reader) {
     if (_items.isEmpty) return _empty;
     final values = <T>[];
     for (final ground in _items) {
@@ -135,8 +135,8 @@ final class CompositeFact<T> extends _Rule<T> {
   }
 
   @override
-  List<FactDependencyRef> get _dependencies => [
-    for (final item in _items) ...?item.rule?._dependencies,
+  List<FactDependencyRef> get _inputRefs => [
+    for (final item in _items) ...?item.rule?._inputRefs,
   ];
 
   @override

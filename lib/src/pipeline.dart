@@ -1,223 +1,258 @@
-import 'dart:async';
+import 'package:evidence/src/implementation/pipeline/pipeline.dart';
 
-/// Maps one event to a stream of results.
-typedef EventMapper<E, R> = Stream<R> Function(E event);
+export 'package:evidence/src/implementation/pipeline/pipeline.dart'
+    show PipelineEventContext;
 
-/// Controls when the pipeline subscribes to operations and cancels them.
-typedef EventTransformer<E, R> =
-    Stream<R> Function(Stream<E> source, EventMapper<E, R> process);
-
-/// Processes events one at a time in arrival order.
-EventTransformer<E, R> sequential<E, R>() =>
-    (source, process) => source.asyncExpand(process);
-
-/// Runs operations independently of one another.
-EventTransformer<E, R> concurrent<E, R>() => _merge(_Mode.concurrent);
-
-/// Ignores new events while an operation is running.
-EventTransformer<E, R> droppable<E, R>() => _merge(_Mode.droppable);
-
-/// Cancels the previous subscription when a new event arrives.
-EventTransformer<E, R> restartable<E, R>() => _merge(_Mode.restartable);
-
-enum _Mode { concurrent, droppable, restartable }
-
-EventTransformer<E, R> _merge<E, R>(_Mode mode) => (source, process) {
-  final running = <StreamSubscription<R>>{};
-  final output = StreamController<R>();
-  var done = false;
-
-  void finish() {
-    if (done && running.isEmpty && !output.isClosed) unawaited(output.close());
-  }
-
-  void subscribe(E event) {
-    late StreamSubscription<R> sub;
-    void remove() {
-      running.remove(sub);
-      finish();
-    }
-
-    sub = process(
-      event,
-    ).listen(output.add, onError: output.addError, onDone: remove);
-    running.add(sub);
-  }
-
-  void start(E event) {
-    if (running.isNotEmpty && mode == _Mode.droppable) return;
-    if (running.isNotEmpty && mode == _Mode.restartable) {
-      unawaited(running.single.cancel().catchError(output.addError));
-      running.clear();
-    }
-    try {
-      subscribe(event);
-    } on Object catch (error, stack) {
-      output.addError(error, stack);
-    }
-  }
-
-  void sourceDone() {
-    done = true;
-    finish();
-  }
-
-  late StreamSubscription<E> input;
-  output.onListen = () {
-    input = source.listen(start, onError: output.addError, onDone: sourceDone);
-  };
-  output.onCancel = () async {
-    await Future.wait([
-      input.cancel(),
-      for (final sub in running) sub.cancel(),
-    ]);
-  };
-  return output.stream;
-};
-
-/// A cancelled or dropped operation could not supply a non-null result.
+/// A discarded queued task could not supply a non-null result.
 final class PipelineCancelled implements Exception {
   /// Creates a cancellation signal.
   const PipelineCancelled();
 }
 
-/// State of one operation. Cancellation does not interrupt I/O in progress.
-final class PipelineEventContext {
-  PipelineEventContext._(this._start, this._finish);
-
-  final void Function() _start;
-  final void Function(Object?, StackTrace?) _finish;
-  bool _started = false;
-  bool _active = true;
-
-  /// Check this after an `await` before publishing a result.
-  bool get isActive => _active;
-
-  /// Stops waiting for the result and releases the queue immediately.
-  void cancel() => _finish(null, null);
-
-  Stream<Object?> _process() {
-    _started = true;
-    return _stream.stream;
-  }
-
-  void _close() {
-    _active = false;
-    if (_started) unawaited(_stream.close());
-  }
-
-  late final _stream = StreamController<Object?>(
-    onListen: _start,
-    onCancel: cancel,
-  );
-}
-
-/// Runs typed operations under a shared concurrency policy.
-final class Pipeline {
-  /// The [transformer] calls the mapper on delivery or pauses the source
-  /// to queue events. Events it does not accept are dropped.
-  Pipeline({
-    required EventTransformer<Object?, Object?> transformer,
-    this.debugLabel,
-  }) {
-    final source = _input.stream.map(_checkDelivery);
-    _subscription = transformer(source, _processEvent).listen(
-      (_) {},
-      onError: _stop,
-      onDone: _stop,
+/// A function that transforms a stream of events using a processing function.
+///
+/// [EventTransformer] defines the concurrency strategy for processing events
+/// in a [Pipeline]. It receives an event stream and a processing function
+/// and returns a stream of results.
+///
+/// ## Type Parameters
+/// - [E]: The type of input events
+/// - [R]: The type of output results
+///
+/// ## Parameters
+/// - `source`: The stream of incoming events to process
+/// - `process`: A function that transforms each event into a stream of results
+///
+/// ## Common Transformers
+///
+/// ### Sequential (one at a time)
+/// ```dart
+/// final pipeline = Pipeline(transformer: sequential());
+/// ```
+///
+/// ### Concurrent (all at once)
+/// ```dart
+/// final pipeline = Pipeline(transformer: concurrent());
+/// ```
+///
+/// ### Droppable (skip while processing)
+/// ```dart
+/// final pipeline = Pipeline(transformer: droppable());
+/// ```
+///
+/// ### Restartable (cancel previous)
+/// ```dart
+/// final pipeline = Pipeline(transformer: restartable());
+/// ```
+///
+/// ## Usage with Pipeline
+///
+/// ```dart
+/// final pipeline = Pipeline(
+///   transformer: sequential(),
+/// );
+/// ```
+typedef EventTransformer<E, R> =
+    Stream<R> Function(
+      Stream<E> source,
+      Stream<R> Function(E event) process,
     );
-  }
 
-  static PipelineEventContext _checkDelivery(PipelineEventContext context) {
-    scheduleMicrotask(() {
-      if (!context._started) context.cancel();
-    });
-    return context;
-  }
+/// A function that maps a single event to a stream of results.
+///
+/// [EventMapper] is used internally by [EventTransformer] to process
+/// individual events. It receives an event and returns a stream that
+/// may emit zero, one, or multiple results.
+///
+/// ## Type Parameters
+/// - [E]: The type of the input event
+/// - [R]: The type of output results
+///
+/// ## Example
+///
+/// ```dart
+/// EventMapper<int, String> mapper = (int event) async* {
+///   yield 'Processing $event';
+///   await Future.delayed(Duration(seconds: 1));
+///   yield 'Completed $event';
+/// };
+/// ```
+typedef EventMapper<E, R> = Stream<R> Function(E event);
 
-  static Stream<Object?> _processEvent(Object? event) => switch (event) {
-    PipelineEventContext operation => operation._process(),
-    _ => throw StateError('Expected a pipeline operation'),
-  };
+/// A pipeline for executing asynchronous tasks with controlled concurrency.
+///
+/// [Pipeline] provides a structured way to run async operations with
+/// customizable event transformation strategies. It's particularly useful for:
+/// - Rate limiting API calls
+/// - Ensuring sequential execution of dependent operations
+/// - Implementing search-as-you-type with automatic cancellation
+/// - Managing concurrent background tasks
+///
+/// ## Features
+///
+/// - **Configurable concurrency**: Use different transformers for sequential,
+///   concurrent, droppable, or restartable execution
+/// - **Cancellation support**: Tasks can check if they should continue via
+///   [PipelineEventContext.isActive]
+/// - **Graceful shutdown**: [dispose] waits for active tasks or cancels them
+/// - **Type-safe results**: Each task returns a typed Future
+///
+/// ## Basic Usage
+///
+/// ```dart
+/// // Create a pipeline with sequential execution
+/// final pipeline = Pipeline(transformer: sequential());
+///
+/// // Run tasks through the pipeline
+/// final result = await pipeline.run((context) async {
+///   // Check if still active before expensive operations
+///   if (!context.isActive) return null;
+///
+///   final data = await fetchData();
+///   return processData(data);
+/// });
+/// ```
+///
+/// ## Cancellation Pattern
+///
+/// ```dart
+/// await pipeline.run((context) async {
+///   for (final item in items) {
+///     if (!context.isActive) {
+///       // Pipeline is being disposed or task was superseded
+///       return null;
+///     }
+///     await processItem(item);
+///   }
+///   return 'Done';
+/// });
+/// ```
+///
+/// ## With built-in Transformers
+///
+/// ```dart
+/// // Only process latest event, cancel previous
+/// final searchPipeline = Pipeline(transformer: restartable());
+///
+/// // Process one at a time, drop events while busy
+/// final savePipeline = Pipeline(transformer: droppable());
+/// ```
+abstract class Pipeline {
+  /// Creates a new [Pipeline] with the specified event transformer.
+  ///
+  /// The [transformer] determines how multiple concurrent tasks are handled.
+  /// Common strategies include sequential processing, parallel execution,
+  /// dropping events while busy, or cancelling previous operations.
+  ///
+  /// ## Parameters
+  /// - [transformer]: A function that defines the concurrency strategy.
+  ///
+  /// ## Example
+  /// ```dart
+  /// // Sequential processing
+  /// final pipeline = Pipeline(transformer: sequential());
+  ///
+  /// // Parallel processing
+  /// final parallelPipeline = Pipeline(transformer: concurrent());
+  /// ```
+  factory Pipeline({
+    required EventTransformer<Object?, Object?> transformer,
+    String? debugLabel,
+  }) = PipelineImpl;
 
-  /// The pipeline name used for diagnostics.
-  final String? debugLabel;
-  final _input = StreamController<PipelineEventContext>();
-  final _pending = <PipelineEventContext>{};
-  final _closed = Completer<void>();
-  late final StreamSubscription<Object?> _subscription;
+  /// An optional label for debugging and observation.
+  String? get debugLabel;
 
-  /// Completes with the result or original error of [task]. Cancelled or
-  /// dropped tasks return `null` for `void` and nullable result types, or
-  /// fail with [PipelineCancelled] otherwise. A closed pipeline returns
-  /// a future that fails with [StateError].
+  /// Runs an asynchronous task through the pipeline.
+  ///
+  /// The task is queued according to the pipeline's transformer strategy.
+  /// It receives a [PipelineEventContext] that provides:
+  /// - [PipelineEventContext.isActive]: Whether the task should continue
+  ///
+  /// ## Type Parameters
+  /// - [R]: The return type of the task
+  ///
+  /// ## Parameters
+  /// - [task]: An async function that receives a context and returns a result.
+  ///
+  /// ## Returns
+  /// A [Future] that completes with the task's result when the task finishes.
+  /// Running tasks supply their own result or error even after cancellation.
+  /// After disposal, the task runs once with an inactive context.
+  /// Forced disposal skips queued tasks, returning null for nullable results
+  /// and void, or failing with [PipelineCancelled] otherwise.
+  ///
+  /// ## Example
+  /// ```dart
+  /// final result = await pipeline.run<User>((context) async {
+  ///   final response = await api.fetchUser(userId);
+  ///
+  ///   if (!context.isActive) {
+  ///     throw CancelledException();
+  ///   }
+  ///
+  ///   return User.fromJson(response.data);
+  /// });
+  /// ```
+  ///
+  /// ## Error Handling
+  ///
+  /// If the task throws an exception, the Future completes with that error.
+  /// The pipeline continues to function normally for subsequent tasks.
+  ///
+  /// ```dart
+  /// try {
+  ///   await pipeline.run((context) async {
+  ///     throw Exception('Task failed');
+  ///   });
+  /// } catch (e) {
+  ///   print('Caught: $e');
+  /// }
+  /// ```
   Future<R> run<R>(
     Future<R> Function(PipelineEventContext context) task, {
     String? debugLabel,
-  }) {
-    if (_input.isClosed) return Future.error(StateError('Pipeline disposed'));
-    late final PipelineEventContext context;
-    final result = Completer<R>();
-    void finish(Object? error, StackTrace? stack, [R? value]) {
-      if (!_pending.remove(context)) return;
-      context._close();
-      _complete(result, error, stack, value);
-    }
+  });
 
-    context = PipelineEventContext._(
-      () => _execute(context, task, finish),
-      finish,
-    );
-    _pending.add(context);
-    _input.add(context);
-    return result.future;
-  }
-
-  static void _complete<R>(
-    Completer<R> result,
-    Object? error,
-    StackTrace? stack,
-    R? value,
-  ) {
-    if (error != null) {
-      result.completeError(error, stack);
-    } else if (value case final R typed) {
-      result.complete(typed);
-    } else {
-      result.completeError(const PipelineCancelled());
-    }
-  }
-
-  static Future<void> _execute<R>(
-    PipelineEventContext context,
-    Future<R> Function(PipelineEventContext) task,
-    void Function(Object?, StackTrace?, [R?]) finish,
-  ) async {
-    if (!context.isActive) return;
-    try {
-      finish(null, null, await task(context));
-    } on Object catch (error, stack) {
-      finish(error, stack);
-    }
-  }
-
-  void _stop([Object? error, StackTrace? stack]) {
-    if (_closed.isCompleted) return;
-    unawaited(_input.close());
-    for (final context in _pending.toList()) {
-      context._finish(error, stack);
-    }
-    _closed.complete();
-  }
-
-  /// Stops accepting tasks and drains the queue. With [force], cancels all
-  /// tasks immediately, even if a graceful shutdown is already in progress.
-  Future<void> dispose({bool force = false}) {
-    unawaited(_input.close());
-    if (force && !_closed.isCompleted) {
-      _stop();
-      unawaited(_subscription.cancel());
-    }
-    return _closed.future;
-  }
+  /// Disposes the pipeline and releases all resources.
+  ///
+  /// ## Parameters
+  /// - [force]: If `true`, all active tasks are immediately marked as inactive
+  ///   and the subscription is cancelled. Otherwise, the method waits for
+  ///   queued and active tasks to complete naturally.
+  ///
+  /// ## Returns
+  /// A [Future] that completes when:
+  /// - All active tasks have completed (if `force` is `false`)
+  /// - After subscription cancellation (if `force` is `true`)
+  ///
+  /// ## Graceful Shutdown (force: false)
+  ///
+  /// ```dart
+  /// // Wait for all tasks to finish
+  /// await pipeline.dispose();
+  /// ```
+  ///
+  /// After calling dispose without force:
+  /// - New tasks run with an inactive context
+  /// - Queued and active tasks continue until completion
+  /// - [PipelineEventContext.isActive] stays true until cancellation or shutdown
+  ///
+  /// ## Forced Shutdown (force: true)
+  ///
+  /// ```dart
+  /// // Cancel immediately
+  /// await pipeline.dispose(force: true);
+  /// ```
+  ///
+  /// With force:
+  /// - [PipelineEventContext.isActive] immediately becomes `false`
+  /// - Tasks should check `isActive` and return early
+  /// - Subscription cancellation may wait for running tasks
+  ///
+  /// ## Idempotent
+  ///
+  /// Calling [dispose] multiple times is safe. Forced disposal can interrupt
+  /// a graceful shutdown.
+  Future<void> dispose({bool force = false});
 }
