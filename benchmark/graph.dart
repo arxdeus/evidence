@@ -10,8 +10,9 @@ void main(List<String> args) {
     _memory(args.single);
     return;
   }
+  final scope = Scope();
   for (final count in [1, 8]) {
-    final source = Fact.source(0);
+    final source = scope.source(0);
     var calls = 0;
     for (var i = 0; i < count; i++) {
       source.addListener(() => calls++);
@@ -20,10 +21,10 @@ void main(List<String> args) {
     if (calls != count * source.value) throw StateError('Lost notification');
   }
 
-  final input = Fact.source(0);
-  final left = Fact.derived(() => input.value + 1);
-  final right = Fact.derived(() => input.value * 2);
-  final sum = Fact.derived(() => left.value + right.value);
+  final input = scope.source(0);
+  final left = scope.derived(() => input.value + 1);
+  final right = scope.derived(() => input.value * 2);
+  final sum = scope.derived(() => left.value + right.value);
   _measure('lazy diamond', () {
     input.value++;
     return sum.value;
@@ -34,16 +35,16 @@ void main(List<String> args) {
     return sum.value;
   });
 
-  final selector = Fact.source(0);
-  final inputs = List.generate(8, Fact.source);
-  final selected = Fact.derived(() => inputs[selector.value % 8].value)
+  final selector = scope.source(0);
+  final inputs = List.generate(8, scope.source);
+  final selected = scope.derived(() => inputs[selector.value % 8].value)
     ..keepAlive();
   _measure('switch input', () {
     selector.value++;
     return selected.value;
   });
   selected.dispose();
-  final total = Fact.derived(() {
+  final total = scope.derived(() {
     var result = 0;
     for (final source in inputs) {
       result += source.value;
@@ -75,11 +76,12 @@ void _measure(String name, int Function() step) {
 
 void _memory(String kind) {
   const count = 150000;
+  late final scope = Scope();
   final objects = switch (kind) {
     'pairs' => List.generate(count, (i) {
-      final a = Fact.source(i);
-      final b = Fact.source(1);
-      return Fact.derived(() => a.value + b.value)..keepAlive();
+      final a = scope.source(i);
+      final b = scope.source(1);
+      return scope.derived(() => a.value + b.value)..keepAlive();
     }),
     'scopes' => List.generate(count, (_) => Scope(label: 'empty')),
     _ => throw ArgumentError.value(kind),
