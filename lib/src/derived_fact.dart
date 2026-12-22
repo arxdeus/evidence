@@ -21,41 +21,8 @@ final class FactReader {
 
   final _Explanation? _explanation;
 
-  // Most rules are unary or binary. Keep these links in read order and
-  // allocate an identity map only for additional distinct sources.
-  ValueListenable<Object?>? _first;
-  int _firstVersion = 0;
-  ValueListenable<Object?>? _second;
-  int _secondVersion = 0;
-  Map<ValueListenable<Object?>, int>? _more;
+  Set<ValueListenable<Object?>>? _external;
   String? _missing;
-
-  bool _contains(ValueListenable<Object?> source) =>
-      identical(_first, source) ||
-      identical(_second, source) ||
-      (_more?.containsKey(source) ?? false);
-
-  void _remember(ValueListenable<Object?> source, int version) {
-    final first = _first;
-    if (first == null) {
-      _first = source;
-      _firstVersion = version;
-    } else if (identical(first, source)) {
-      return;
-    } else if (_second == null || identical(_second, source)) {
-      _second = source;
-      _secondVersion = version;
-    } else {
-      (_more ??= Map.identity())[source] = version;
-    }
-  }
-
-  void _track(Fact<Object?> source) {
-    if (_explanation != null && !_contains(source)) {
-      _describe(source._value, source.node, null);
-    }
-    _remember(source, source._revision);
-  }
 
   void _describe(Object? value, FactNode? node, String? label) {
     (_explanation!.refs ??= []).add(_reference(value, node, label));
@@ -80,18 +47,16 @@ final class FactReader {
   /// For facts, reading `.value` is enough.
   T watch<T>(ValueListenable<T> source, {String? label}) {
     if (!identical(_reader, this)) throw StateError('Inactive FactReader');
-    if (source case final Fact<T> fact) {
+    if (source case final _FactSource<T> fact) {
       if (_explanation == null || label == null) return fact.value;
       fact._refresh();
-      if (!_contains(source)) _describe(fact._value, fact.node, label);
-      _remember(source, fact._revision);
+      fact._trackRead(_currentView!, label);
       return fact._value;
     }
     final value = untracked(() => source.value);
-    if (_explanation != null && !_contains(source)) {
+    if ((_external ??= Set.identity()).add(source) && _explanation != null) {
       _describe(value, FactNode.of(source), label ?? '$T');
     }
-    _remember(source, -1);
     return value;
   }
 
@@ -123,192 +88,26 @@ final class _Explanation {
   List<EvidenceCondition>? checks;
 }
 
-/// A lazy rule with dynamic dependencies and a cached result.
-/// Without listeners, it checks input versions on read instead of subscribing
-/// to inputs. It reads unversioned external listenables again on each pass.
-sealed class _Rule<T> extends Fact<T> implements _Target {
-  _Rule._(
-    super.label,
-    super.description,
-    super.redactFromTrace,
-    super._equality,
-  ) : super._() {
-    _state = _state.withFlags(_FactState.dirty | _FactState.force);
-  }
+/// A lazy pureflow computation. Dependencies stay connected from the first
+/// read until [dispose]. Listeners signal invalidation, not just value changes.
+/// Use [Fact.derived] for automatic detachment and change-only notifications.
+abstract interface class Computed<T> implements Stream<T>, ValueListenable<T> {
+  /// Computes a value and tracks reactive reads dynamically.
+  factory Computed(
+    T Function() compute, {
+    bool Function(T, T)? equality,
+    String? debugLabel,
+  }) = _Computed<T>;
 
-  FactReader? _last;
-  int _checkedIn = -1;
-  T _evaluate(FactReader reader);
+  /// The optional label supplied to the flow observer.
+  String? get debugLabel;
 
-  bool get _dirty => _state.has(_FactState.dirty);
-  @override
-  bool get _initialized => _revision != 0;
-  @override
-  bool get _live => _state.has(_FactState.keepAlive) || hasListeners;
-  @override
-  List<FactDependencyRef> get _dependencies =>
-      _last?._explanation?.refs ?? const [];
-  @override
-  List<EvidenceCondition> get _conditions =>
-      _last?._explanation?.checks ?? const [];
-  @override
-  String? get _missingLabel => _last?._missing;
-
-  @override
-  void keepAlive() {
-    if (_disposed || _state.has(_FactState.keepAlive)) return;
-    if (!_live) _activate();
-    _state = _state.withFlags(_FactState.keepAlive);
-  }
-
-  @override
-  void _activate() {
-    _refresh();
-    _sync(null, _last);
-  }
-
-  @override
-  void _deactivate() {
-    _sync(_last, null);
-    _last = null;
-    _state = _state.withFlags(_FactState.dirty | _FactState.force);
-  }
-
-  void _externalChanged() {
-    _state = _state.withFlags(_FactState.force);
-    _invalidate();
-    _flush();
-  }
-
-  @override
-  void _invalidate() {
-    if (_disposed || _state.has(_FactState.dirty | _FactState.queued)) return;
-    _state = _state.withFlags(_FactState.dirty);
-    if (_live && !_state.has(_FactState.queued)) {
-      _state = _state.withFlags(_FactState.queued);
-      _invalid.addLast(this);
-    }
-    _dependents?._invalidate();
-  }
-
-  bool _inputsChanged() {
-    final last = _last;
-    if (_state.has(_FactState.force) || last == null) return true;
-    if (_inputChanged(last._first, last._firstVersion) ||
-        _inputChanged(last._second, last._secondVersion)) {
-      return true;
-    }
-    final more = last._more;
-    if (more == null) return false;
-    for (final source in more.keys) {
-      if (_inputChanged(source, more[source]!)) return true;
-    }
-    return false;
-  }
-
-  bool _inputChanged(ValueListenable<Object?>? source, int version) {
-    if (source is Fact<Object?>) {
-      source._refresh();
-      return source._revision != version;
-    }
-    return source != null && !_live;
-  }
-
-  @override
-  void _refresh() {
-    if (_disposed) {
-      if (!_initialized) throw StateError('Disposed fact: $label');
-      return;
-    }
-    if (!_dirty && _live) return;
-    if (_state.has(_FactState.evaluating)) throw CyclicDerivationError(label);
-    final startWalk = !_walking && !_live;
-    if (startWalk) {
-      _walking = true;
-      _walk++;
-    } else if (_walking && !_dirty && _checkedIn == _walk) {
-      return;
-    }
-    _state = _state.withFlags(_FactState.evaluating);
-    final previous = _reader;
-    try {
-      if (_inputsChanged()) _recompute(previous);
-      _state = _state.without(_FactState.dirty | _FactState.force);
-      if (_walking) _checkedIn = _walk;
-    } finally {
-      if (startWalk) _walking = false;
-      _reader = previous;
-      _state = _state.without(_FactState.evaluating);
-    }
-  }
-
-  void _recompute(FactReader? previous) {
-    final next = _reader = FactReader._(redactFromTrace);
-    final result = _evaluate(next);
-    _reader = previous;
-    if (_live) _sync(_last, next);
-    _last = next;
-    if (!_initialized) {
-      _value = result;
-      _revision = 1;
-    } else {
-      _accept(result);
-    }
-  }
-
-  void _sync(FactReader? before, FactReader? after) {
-    if (before?._more == null &&
-        after?._more == null &&
-        identical(before?._first, after?._first) &&
-        identical(before?._second, after?._second)) {
-      return;
-    }
-    if (before != null) _syncInputs(before, after, attach: false);
-    if (after != null) _syncInputs(after, before, attach: true);
-  }
-
-  void _syncInputs(
-    FactReader inputs,
-    FactReader? other, {
-    required bool attach,
-  }) {
-    final first = inputs._first;
-    if (first == null) return;
-    if (other == null || !other._contains(first)) _link(first, attach);
-    final second = inputs._second;
-    if (second == null) return;
-    if (other == null || !other._contains(second)) _link(second, attach);
-    final more = inputs._more;
-    if (more == null) return;
-    for (final source in more.keys) {
-      if (other == null || !other._contains(source)) _link(source, attach);
-    }
-  }
-
-  void _link(ValueListenable<Object?> source, bool attach) {
-    if (source is Fact<Object?>) {
-      if (attach) return source._attach(this);
-      return source._detach(this);
-    }
-    if (attach) {
-      source.addListener(_externalChanged);
-    } else {
-      source.removeListener(_externalChanged);
-    }
-  }
-
-  @override
-  void dispose() {
-    if (_disposed) return;
-    if (_live) _deactivate();
-    _last = null;
-    _state = _state.without(_FactState.keepAlive);
-    super.dispose();
-  }
+  /// Detaches all input dependencies and subscribers.
+  void dispose();
 }
 
 /// A computed fact that cannot be assigned directly.
-final class DerivedFact<T> extends _Rule<T> {
+final class DerivedFact<T> extends _Rule<T> implements Computed<T> {
   // Keep the original callback rather than a closure adapting it to a reader.
   DerivedFact._plain(
     T Function() compute,
@@ -335,7 +134,7 @@ final class DerivedFact<T> extends _Rule<T> {
        _compute = compute,
        _missing = missing,
        super._() {
-    if (!register) _state = _state.withFlags(_FactState.unregistered);
+    if (!register) _status |= _unregisteredBit;
     _initDiagnostics();
   }
 
@@ -346,14 +145,17 @@ final class DerivedFact<T> extends _Rule<T> {
   bool get isDerived => true;
 
   @override
-  T _evaluate(FactReader reader) {
+  bool get _needsReader => _plain == null;
+
+  @override
+  T _evaluate(FactReader? reader) {
     if (_plain != null) return _plain();
     try {
-      return _compute!(reader);
+      return _compute!(reader!);
     } on MissingFactSignal catch (signal) {
       final fallback = _missing;
       if (fallback == null) rethrow;
-      reader._missing = signal.label;
+      reader!._missing = signal.label;
       return fallback();
     }
   }

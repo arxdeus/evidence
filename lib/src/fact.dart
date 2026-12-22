@@ -1,73 +1,45 @@
+import 'dart:async';
 import 'dart:collection';
 import 'dart:developer' show log;
 
+import 'package:evidence/src/common/bit_flags.dart';
+import 'package:evidence/src/common/synchronous_future.dart';
 import 'package:evidence/src/describable.dart';
 import 'package:evidence/src/diagnostics.dart';
 import 'package:evidence/src/inspector.dart';
+import 'package:evidence/src/observer.dart';
 import 'package:evidence/src/provenance.dart';
 import 'package:evidence/src/trace.dart';
 import 'package:listen/listen.dart';
+import 'package:meta/meta.dart';
 
 part 'package:evidence/src/composite_fact.dart';
 part 'package:evidence/src/derived_fact.dart';
 part 'package:evidence/src/runtime.dart';
 
-// One word per fact, including the rule-only flags. Dirty and queued are
-// independent: a read inside a batch can refresh a still-queued rule.
-extension type const _FactState(int value) {
-  static const disposed = 1 << 0;
-  static const redacted = 1 << 1;
-  static const unregistered = 1 << 2;
-  static const dirty = 1 << 3;
-  static const force = 1 << 4;
-  static const evaluating = 1 << 5;
-  static const queued = 1 << 6;
-  static const keepAlive = 1 << 7;
-  static const sharedListeners = 1 << 8;
-
-  bool has(int flags) => value & flags == flags;
-  _FactState withFlags(int flags) => _FactState(value | flags);
-  _FactState without(int flags) => _FactState(value & ~flags);
-}
-
-// Store a single rule directly. Only branching nodes need a collection.
-sealed class _Target {
-  void _invalidate();
-}
-
-final class _FanOut implements _Target {
-  _FanOut(_Rule<Object?> first, _Rule<Object?> second) {
-    rules.add(first);
-    rules.add(second);
-  }
-
-  _Target remove(_Rule<Object?> rule) =>
-      rules.remove(rule) && rules.length == 1 ? rules.single : this;
-
-  final rules = Set<_Rule<Object?>>.identity();
-
-  @override
-  void _invalidate() {
-    for (final rule in rules) {
-      rule._invalidate();
-    }
-  }
-}
+part 'package:evidence/src/batch.dart';
+part 'package:evidence/src/internal/state/globals.dart';
+part 'package:evidence/src/internal/state/fact_metadata.dart';
+part 'package:evidence/src/internal/state/listener_node.dart';
+part 'package:evidence/src/internal/state/dependency_node.dart';
+part 'package:evidence/src/internal/state/reactive_subscription.dart';
+part 'package:evidence/src/internal/state/reactive_source.dart';
+part 'package:evidence/src/implementation/state/mutable_fact.dart';
+part 'package:evidence/src/implementation/state/computed.dart';
 
 /// A read-only view of a value. Only [MutableFact] allows writes.
 /// Reading [value] inside a rule automatically registers a dependency.
 sealed class Fact<T> implements ValueListenable<T>, EvidenceDescribable {
-  Fact._(this.label, this.description, bool redactFromTrace, this._equality)
-    : _state = _FactState(redactFromTrace ? _FactState.redacted : 0);
-
-  /// Creates a mutable source without wrapping a separate store.
+  /// Creates a source with registration-order snapshots of its listeners.
+  /// Only the final change of a batch is published. For pureflow's immediate,
+  /// newest-first invalidation order, use [MutableFact] directly.
   static MutableFact<T> source<T>(
     T initial, {
     String label = 'source',
     String? description,
     bool Function(T, T)? equality,
     bool redactFromTrace = false,
-  }) => MutableFact<T>(
+  }) => _SourceFact<T>(
     initial,
     label: label,
     description: description,
@@ -134,9 +106,67 @@ sealed class Fact<T> implements ValueListenable<T>, EvidenceDescribable {
     missing: () => null,
   );
 
-  void _initDiagnostics() {
-    if (Evidence.diagnostics.isEnabled) _details = _FactDetails(this);
-  }
+  @override
+  T get value;
+
+  /// Whether the value is computed from other sources.
+  bool get isDerived;
+
+  /// Whether this fact combines independent grounds.
+  bool get isComposite;
+
+  /// A synchronous broadcast stream of changes, without replay.
+  Stream<T> get stream;
+
+  /// Subscribes to value changes without emitting the current value.
+  StreamSubscription<T> listen(
+    void Function(T event)? onData, {
+    Function? onError,
+    void Function()? onDone,
+    bool? cancelOnError,
+  });
+
+  /// Whether this fact accepts multiple independent subscriptions.
+  bool get isBroadcast;
+
+  /// Number of direct listeners and active dependent facts.
+  int get listenerCount;
+
+  /// Whether this node has listeners or dependents.
+  bool get hasListeners;
+
+  /// Keeps a derived rule active until disposal.
+  void keepAlive();
+
+  /// Whether the fact has released its subscriptions.
+  bool get isDisposed;
+
+  /// Releases listeners, dependencies, and diagnostic metadata.
+  void dispose();
+
+  @override
+  String get label;
+
+  @override
+  String? get description;
+
+  /// The optional label supplied to the flow observer.
+  String? get debugLabel;
+
+  /// Whether to hide the value from diagnostic traces.
+  bool get redactFromTrace;
+
+  /// Number of changes recorded by diagnostics.
+  int get changeCount;
+
+  /// Most recent change recorded by diagnostics.
+  DateTime? get lastChangedAt;
+
+  /// Metadata, created on demand when diagnostics are disabled.
+  FactNode get node;
+
+  /// Labels of the active grounds for a composite fact.
+  List<String> get activeHolders;
 
   /// Combines active grounds or returns [empty] if none are active.
   static CompositeFact<T> compose<T>({
@@ -167,251 +197,198 @@ sealed class Fact<T> implements ValueListenable<T>, EvidenceDescribable {
     description: description,
     redactFromTrace: redactFromTrace,
   );
+}
 
-  @override
-  T get value {
-    _refresh();
-    _reader?._track(this);
-    return _value;
+// Concrete facts inherit Stream directly. The read-only interface keeps
+// Fact.any(), which would otherwise conflict with Stream.any(predicate).
+sealed class _FactSource<T> extends _ReactiveSource<T> implements Fact<T> {
+  _FactSource._(
+    String? label,
+    String? description,
+    bool redactFromTrace,
+    this._equality, {
+    String? debugLabel,
+  }) : _metadata = _FactMetadata(label, description, debugLabel) {
+    if (redactFromTrace) _status |= _redactedBit;
   }
 
-  /// Whether to omit the value from traces and explanations.
-  bool get redactFromTrace => _state.has(_FactState.redacted);
+  _FactMetadata _metadata;
 
-  /// Whether the value is computed from other sources.
+  @override
+  String get label => _metadata.label;
+  @override
+  String? get description => _metadata.description;
+  @override
+  String? get debugLabel => _metadata.debugLabel;
+
+  @override
+  Stream<T> get stream => this;
+  @override
+  bool get redactFromTrace => _status.hasFlag(_redactedBit);
+  @override
   bool get isDerived => false;
-
-  /// Whether this fact combines independent grounds.
+  @override
   bool get isComposite => false;
-
-  /// Whether the fact has released its subscriptions.
+  @override
   bool get isDisposed => _disposed;
 
-  /// The number of direct listeners and active dependent facts.
-  int get listenerCount =>
-      (_listener == null ? 0 : 1 + (_otherListeners?.length ?? 0)) +
-      switch (_dependents) {
-        null => 0,
-        _Rule<Object?>() => 1,
-        _FanOut(:final rules) => rules.length,
-      };
+  @override
+  int get listenerCount {
+    var count = _listenerCount;
+    for (var edge = _dependencies; edge != null; edge = edge.next) {
+      count++;
+    }
+    return count;
+  }
 
-  /// Whether this node has any listeners or active dependents.
-  bool get hasListeners => _listener != null || _dependents != null;
+  @override
+  int get changeCount => _metadata.diagnostics?.changes ?? 0;
+  @override
+  DateTime? get lastChangedAt => _metadata.diagnostics?.lastChange;
+  @override
+  FactNode get node => (_metadata.diagnostics ?? _attachDiagnostics()).node;
 
-  void _refresh() {}
-  void _activate() {}
-  void _deactivate() {}
+  @override
+  List<String> get activeHolders => const [];
+  @override
+  void keepAlive() {}
 
-  /// The number of changes recorded while diagnostics were enabled.
-  int get changeCount => _details?.changes ?? 0;
+  late T _value;
+  final bool Function(T, T)? _equality;
+  int _revision = 0;
 
-  /// The time of the last change recorded while diagnostics were enabled.
-  DateTime? get lastChangedAt => _details?.lastChange;
-
-  /// Node metadata. With diagnostics off, this is created only on request.
-  FactNode get node => (_details ??= _FactDetails(this)).node;
-
-  bool get _disposed => _state.has(_FactState.disposed);
+  @override
   bool get _live => hasListeners;
   bool get _initialized => true;
-  bool get _register => !_state.has(_FactState.unregistered);
-  List<FactDependencyRef> get _dependencies => const [];
+  bool get _register => !_status.hasFlag(_unregisteredBit);
+
+  List<FactDependencyRef> get _inputRefs => const [];
   List<EvidenceCondition> get _conditions => const [];
   String? get _missingLabel => null;
   List<FactGroundMeta> get _grounds => const [];
+  FlowKind get _kind => FlowKind.store;
 
-  /// Labels of the active grounds for a composite fact.
-  List<String> get activeHolders => const [];
+  void _refresh() {}
+  @override
+  void _activate() {}
+  @override
+  void _deactivate() {}
 
-  /// Keeps the derived rule active until [dispose].
-  void keepAlive() {}
+  void _initDiagnostics() {
+    if (Evidence.diagnostics.isEnabled) _attachDiagnostics();
+    Pureflow.observer?.onCreated?.call(debugLabel, _kind);
+  }
 
-  // Writes from callbacks are queued, so only one snapshot can be in use.
-  // Detach it on the first edit, not on every publication.
-  void _detachListenerSnapshot() {
-    if (!_state.has(_FactState.sharedListeners)) return;
-    _state = _state.without(_FactState.sharedListeners);
-    final listeners = _otherListeners;
-    if (listeners != null) _otherListeners = List.of(listeners);
+  _FactDiagnostics _attachDiagnostics() {
+    final diagnostics = _FactDiagnostics(this);
+    _metadata = _FactMetadata._(diagnostics);
+    return diagnostics;
+  }
+
+  @pragma('vm:prefer-inline')
+  bool _same(T a, T b) {
+    final eq = _equality;
+    return eq == null ? identical(a, b) || a == b : eq(a, b);
+  }
+
+  @pragma('vm:prefer-inline')
+  void _trackRead(_DependentSource<Object?> targetView, [String? label]) {
+    if (_reader?._explanation != null) _describeInput(targetView, label);
+    _trackDependency(targetView);
+  }
+
+  void _describeInput(_DependentSource<Object?> target, String? label) {
+    final edge = _trackingNode;
+    if (edge != null && identical(edge.target, target) && edge.wasRead) return;
+    _reader!._describe(_value, node, label);
+  }
+
+  /// Reuse an existing edge, including repeated reads in the same evaluation.
+  @pragma('vm:prefer-inline')
+  void _trackDependency(_DependentSource<Object?> targetView) {
+    final node = _trackingNode;
+
+    if (node != null && identical(node.target, targetView)) {
+      node.revision = _revision;
+      return;
+    }
+
+    _linkDependency(targetView, node);
+  }
+
+  @pragma('vm:never-inline')
+  void _linkDependency(
+    _DependentSource<Object?> targetView,
+    _DependencyNode? oldNode,
+  ) {
+    final node = _DependencyNode(
+      source: this,
+      target: targetView,
+      revision: _revision,
+      rollback: oldNode,
+    );
+    targetView._appendInput(node);
+    _trackingNode = node;
+
+    // Detached rules remember their inputs without subscribing to them.
+    if (targetView._live) _addDependencyNode(node);
+  }
+
+  @pragma('vm:never-inline')
+  void _record(Object? oldValue, T newValue, {bool first = false}) {
+    if (!first && (_live || !isDerived)) {
+      _metadata.diagnostics?.record(this, oldValue, newValue);
+    }
+    Pureflow.observer?.onObservableChanged?.call(
+      debugLabel,
+      _kind,
+      oldValue,
+      newValue,
+    );
+  }
+
+  // Use the source itself as the queue entry. Remember the first old value
+  // so a batch that returns to the original value emits nothing.
+  @pragma('vm:prefer-inline')
+  void _deferToBatch(T previous) {
+    final list = _listenerList!;
+    if (list.pendingRevision != null) return;
+    list.pendingRevision = _revision;
+    list.before = previous;
+    if (_status.hasFlag(_inBatchBit)) return;
+    _status |= _inBatchBit;
+    _queueSnapshot(this);
+  }
+
+  @pragma('vm:prefer-inline')
+  void _enqueue() {
+    if (_status.hasFlag(_inBatchBit)) return;
+    _status |= _inBatchBit;
+    _enqueueSource(this);
+  }
+
+  void _deliverSnapshot() {
+    final list = _listenerList;
+    if (list == null) return;
+    final revision = list.pendingRevision;
+    if (revision == null) return;
+    final before = list.before;
+    list.cancelPublication();
+    if (revision != _revision) {
+      if (before case final T initial when _same(initial, _value)) return;
+    }
+    _notifySubscribers();
   }
 
   @override
-  void addListener(void Function() listener) {
-    if (_disposed) return;
-    if (!_live) _activate();
-    if (_listener == null) {
-      _listener = listener;
-      return;
-    }
-    _detachListenerSnapshot();
-    (_otherListeners ??= []).add(listener);
-  }
-
-  @override
-  void removeListener(void Function() listener) {
-    final first = _listener;
-    if (first == null) return;
-    _detachListenerSnapshot();
-    final others = _otherListeners;
-    if (others == null) {
-      if (first != listener) return;
-      _listener = null;
-      _pending = null;
-      if (!_live) _deactivate();
-      return;
-    }
-    if (first == listener) {
-      _listener = others.removeAt(0);
-    } else {
-      others.remove(listener);
-    }
-    if (others.isEmpty) _otherListeners = null;
-  }
-
-  void _attach(_Rule<Object?> dependent) {
-    if (_disposed) return;
-    if (!_live) _activate();
-    final targets = _dependents;
-    if (targets == null) {
-      _dependents = dependent;
-    } else if (targets is _FanOut) {
-      targets.rules.add(dependent);
-    } else if (targets is _Rule<Object?> && !identical(targets, dependent)) {
-      _dependents = _FanOut(targets, dependent);
-    }
-  }
-
-  void _detach(_Rule<Object?> dependent) {
-    final targets = _dependents;
-    if (targets is _FanOut) {
-      _dependents = targets.remove(dependent);
-    } else if (identical(targets, dependent)) {
-      _dependents = null;
-      if (!_live) _deactivate();
-    }
-  }
-
-  bool _same(T a, T b) => _equality?.call(a, b) ?? (identical(a, b) || a == b);
-
-  void _accept(T next) {
-    final previous = _value;
-    if (_same(previous, next)) return;
-    _value = next;
-    _revision++;
-    final details = _details;
-    if (details != null && (_live || !isDerived)) {
-      details.record(this, previous, next);
-    }
-    if (_listener != null && _pending == null) {
-      final publication = _pending = _Publication(this, previous);
-      _publications.addLast(publication);
-    }
-    _dependents?._invalidate();
-  }
-
-  void _notify() {
-    final first = _listener;
-    if (first == null) return;
-    final others = _otherListeners;
-    if (others == null) return first();
-    _notifyMany(first, others);
-  }
-
-  void _notifyMany(void Function() first, List<void Function()> others) {
-    _state = _state.withFlags(_FactState.sharedListeners);
-    try {
-      first();
-      _notifyRemaining(others);
-    } finally {
-      _state = _state.without(_FactState.sharedListeners);
-    }
-  }
-
-  void _notifyRemaining(List<void Function()> others) {
-    for (final listener in others) {
-      if (_disposed) break;
-      listener();
-    }
-  }
-
-  /// Releases resources. Calling this again is safe.
   void dispose() {
     if (_disposed) return;
-    _state = _state.withFlags(_FactState.disposed);
-    _listener = null;
-    _otherListeners = null;
-    _pending = null;
-    _dependents = null;
-    final metadata = _details;
-    if (metadata != null) {
-      EvidenceRegistry.instance.unregisterNode(metadata.node.id);
-      metadata.node.dispose();
+    _cancelPublication();
+    final diagnostics = _metadata.diagnostics;
+    if (diagnostics != null) {
+      EvidenceRegistry.instance.unregisterNode(diagnostics.node.id);
+      diagnostics.node.dispose();
     }
-  }
-
-  @override
-  final String label;
-  @override
-  final String? description;
-
-  late T _value;
-  int _revision = 0;
-  _FactState _state;
-  final bool Function(T, T)? _equality;
-  void Function()? _listener;
-  List<void Function()>? _otherListeners;
-  _Target? _dependents;
-  _Publication<T>? _pending;
-  _FactDetails? _details;
-}
-
-/// A mutable source that can be exposed as a [Fact] or [ValueListenable].
-final class MutableFact<T> extends Fact<T> {
-  /// Creates a source without counting its initial value as a change.
-  MutableFact(
-    T initial, {
-    String label = 'source',
-    String? description,
-    bool redactFromTrace = false,
-    bool Function(T, T)? equality,
-  }) : super._(label, description, redactFromTrace, equality) {
-    _value = initial;
-    _initDiagnostics();
-  }
-
-  /// Sets the value and defers notification until the outermost [batch] ends.
-  set value(T next) {
-    if (_disposed) return;
-    _checkWrite();
-    // With no dependent rules, there is nothing to reconcile. Reentrant
-    // writes from a listener still go through the shared queue.
-    if (_dependents == null &&
-        _batchDepth == 0 &&
-        !_flushing &&
-        _details == null) {
-      if (_same(_value, next)) return;
-      _value = next;
-      _revision++;
-      if (_listener != null) _notifyImmediately();
-      return;
-    }
-    _accept(next);
-    _flush();
-  }
-
-  void _notifyImmediately() {
-    _flushing = true;
-    try {
-      _notify();
-    } finally {
-      _flushing = false;
-      _flush();
-    }
-  }
-
-  /// Updates the source based on its current value.
-  void update(T Function(T current) transform) {
-    if (!_disposed) value = transform(_value);
+    super.dispose();
   }
 }

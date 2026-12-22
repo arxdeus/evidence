@@ -379,7 +379,7 @@ final class FactNode extends _FactIdentity {
   String Function()? _readValueDescription;
   bool Function()? _readIsPresent;
 
-  /// Releases closures that capture the owning `Fact` or `Store` on disposal.
+  /// Releases closures that capture the owning fact on disposal.
   void dispose() {
     _readErrorState = null;
     _readValueDescription = null;
