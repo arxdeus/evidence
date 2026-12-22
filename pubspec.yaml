@@ -1,5 +1,5 @@
 name: evidence
-description: Reactive facts, scoped effects and opt-in provenance for Dart.
+description: Reactive facts, scoped effects and an opt-in inspector for Dart.
 version: 0.1.0
 publish_to: none
 
@@ -12,3 +12,4 @@ dependencies:
 
 dev_dependencies:
   arxdeus_lints: ^1.0.0
+  test: ^1.31.0
