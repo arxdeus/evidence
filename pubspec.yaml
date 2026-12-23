@@ -1,5 +1,5 @@
 name: evidence
-description: Reactive facts, scoped effects and an opt-in inspector for Dart.
+description: Independent facts and events, and scoped synchronizations between them.
 version: 0.1.0
 publish_to: none
 
