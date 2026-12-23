@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:meta/meta.dart';
 
-/// Shared behavior of the package's stream subscriptions.
+/// Shared behavior of the subscriptions inside a pipeline.
 ///
 /// Holds the callbacks and implements nested pauses: every [pause] must be
 /// matched by one [resume]. Nothing is allocated until the first pause. The

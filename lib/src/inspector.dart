@@ -164,10 +164,11 @@ final class Inspector extends Observer {
     _trace.add(entry);
   }
 
-  // A broken `toString` must not break the write that is being observed.
+  // Runs inside writes and rules: it must not break the first or add inputs to
+  // the second.
   String _describe(Object source, Object? value) {
     try {
-      return describe(source, value);
+      return untracked(() => describe(source, value));
     } on Object {
       return '<unavailable>';
     }
