@@ -11,7 +11,7 @@ void main(List<String> args) {
     return;
   }
   for (final count in [1, 8]) {
-    final source = MutableFact(0);
+    final source = Fact(0);
     var calls = 0;
     for (var i = 0; i < count; i++) {
       source.addListener(() => calls++);
@@ -24,10 +24,10 @@ void main(List<String> args) {
   _lifetimes();
 
   final scope = Scope();
-  final input = MutableFact(0);
-  final left = DerivedFact(() => input.value + 1);
-  final right = DerivedFact(() => input.value * 2);
-  final sum = DerivedFact(() => left.value + right.value);
+  final input = Fact(0);
+  final left = Fact.derived(() => input.value + 1);
+  final right = Fact.derived(() => input.value * 2);
+  final sum = Fact.derived(() => left.value + right.value);
   _measure('lazy diamond', () {
     input.value++;
     return sum.value;
@@ -38,16 +38,16 @@ void main(List<String> args) {
     return sum.value;
   });
 
-  final selector = MutableFact(0);
-  final inputs = List.generate(8, MutableFact.new);
-  final selected = DerivedFact(() => inputs[selector.value % 8].value);
+  final selector = Fact(0);
+  final inputs = List.generate(8, Fact.new);
+  final selected = Fact.derived(() => inputs[selector.value % 8].value);
   final selection = scope.own(Scope())..keepAlive(selected);
   _measure('switch input', () {
     selector.value++;
     return selected.value;
   });
   selection.dispose();
-  final total = DerivedFact(() {
+  final total = Fact.derived(() {
     var result = 0;
     for (final source in inputs) {
       result += source.value;
@@ -79,7 +79,7 @@ void _lifetimes() {
   final root = Scope();
   _measure('scope lifetime', () {
     final scope = root.own(Scope());
-    final fact = MutableFact(0);
+    final fact = Fact(0);
     scope.onChange(fact, (_, _) {});
     fact.value = 1;
     scope.dispose();
@@ -104,10 +104,10 @@ void _measure(String name, int Function() step) {
   stdout.writeln('$name: ${ns.toStringAsFixed(1)} ns/op ($checksum)');
 }
 
-DerivedFact<int> _pair(int i) {
-  final a = MutableFact(i);
-  final b = MutableFact(1);
-  return DerivedFact(() => a.value + b.value);
+Fact<int> _pair(int i) {
+  final a = Fact(i);
+  final b = Fact(1);
+  return Fact.derived(() => a.value + b.value);
 }
 
 void _ignore() {}

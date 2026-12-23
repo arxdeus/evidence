@@ -10,8 +10,8 @@ base class _Counter with Scope {
   }
 
   final List<String> log;
-  final count = MutableFact(0);
-  late final doubled = DerivedFact(() => count.value * 2);
+  final count = Fact(0);
+  late final doubled = Fact.derived(() => count.value * 2);
 }
 
 final class _Closing extends _Counter {

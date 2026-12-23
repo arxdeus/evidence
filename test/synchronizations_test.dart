@@ -38,7 +38,7 @@ void main() {
 
     test('connects two concepts that do not know each other', () {
       final checkedOut = Event<String>();
-      final user = MutableFact<String?>(null);
+      final user = Fact<String?>(null);
       scope.on(checkedOut, (item) {
         if (user.value == null) return;
         log.add(item);
@@ -101,7 +101,7 @@ void main() {
   });
 
   test('bind writes mapped elements and a final value', () async {
-    final target = MutableFact('');
+    final target = Fact('');
     final stream = StreamController<int>(sync: true);
     scope.bind(stream.stream, target, (n) => 'n$n', onDone: () => 'done');
     stream.add(1);
@@ -113,7 +113,7 @@ void main() {
   test('watch turns an external value into a fact', () {
     final external = ExternalValue(1);
     final fact = scope.watch(external);
-    final next = DerivedFact(() => fact.value + 1);
+    final next = Fact.derived(() => fact.value + 1);
     fact.addListener(() => log.add(next.value));
     external
       ..value = 1
@@ -124,9 +124,9 @@ void main() {
   });
 
   test('keepAlive updates a rule until the scope ends', () {
-    final source = MutableFact(1);
+    final source = Fact(1);
     var evaluations = 0;
-    final next = DerivedFact(() {
+    final next = Fact.derived(() {
       evaluations++;
       return source.value + 1;
     });
@@ -140,7 +140,7 @@ void main() {
 
   group('onChange', () {
     test('passes both values and reports a failing handler', () {
-      final source = MutableFact(1);
+      final source = Fact(1);
       scope
         ..onChange(source, (_, _) => throw StateError('no'))
         ..onChange(source, (previous, current) => log.add((previous, current)));
@@ -159,7 +159,7 @@ void main() {
     test('ignores repeats of an external value but trusts a fact', () {
       final external = ExternalValue(1);
       final items = <int>[];
-      final fact = MutableFact(items, equality: (_, _) => false);
+      final fact = Fact(items, equality: (_, _) => false);
       scope
         ..onChange(external, (_, _) => log.add('external'))
         ..onChange(fact, (_, _) => log.add('fact'));
@@ -181,8 +181,8 @@ void main() {
 
   group('when', () {
     test('runs every resource only while the condition holds', () async {
-      final condition = MutableFact(false);
-      final value = MutableFact(1);
+      final condition = Fact(false);
+      final value = Fact(1);
       final bus = StreamController<int>.broadcast(sync: true);
       scope.when(condition, (active) {
         log.add('+');
@@ -211,7 +211,7 @@ void main() {
     });
 
     test('starts immediately if the condition already holds', () {
-      scope.when(MutableFact(true), (active) {
+      scope.when(Fact(true), (active) {
         log.add('+');
         active.onDispose(() => log.add('-'));
       });
@@ -221,8 +221,8 @@ void main() {
     });
 
     test('keeps everything as it is while the condition fails', () {
-      final input = MutableFact(0);
-      final condition = DerivedFact(() => 10 ~/ input.value > 1);
+      final input = Fact(0);
+      final condition = Fact.derived(() => 10 ~/ input.value > 1);
       scope.when(condition, (active) {
         log.add('+');
         active.onDispose(() => log.add('-'));
@@ -292,7 +292,7 @@ void main() {
     });
 
     test('gives every value a scope of its own', () {
-      final key = MutableFact<bool?>(null);
+      final key = Fact<bool?>(null);
       follow(key);
       // `false` is a value. Only null means absent.
       key
@@ -303,7 +303,7 @@ void main() {
     });
 
     test('does not start again after an exit ends the scope', () {
-      final key = MutableFact<int?>(1);
+      final key = Fact<int?>(1);
       follow(key, exit: (_) => scope.dispose());
       key.value = 2;
       expect(log, ['+1', '-1']);
@@ -351,7 +351,7 @@ void main() {
     tearDown(() => expect(scope.owned, isEmpty));
 
     test('matches the current or a later value', () async {
-      final source = MutableFact(1);
+      final source = Fact(1);
       expect(await scope.waitUntil(source, (v) => v == 1), isTrue);
       final later = scope.waitUntil(source, (v) => v == 2);
       source.value = 2;
@@ -360,7 +360,7 @@ void main() {
     });
 
     test('ends without a match on a timeout or with the scope', () async {
-      final source = MutableFact(1);
+      final source = Fact(1);
       Future<bool> wait([Duration? timeout]) =>
           scope.waitUntil(source, (v) => v == 2, timeout: timeout);
       expect(await wait(const Duration(milliseconds: 1)), isFalse);
@@ -372,15 +372,15 @@ void main() {
 
     test('fails when the condition throws', () async {
       final wait = scope.waitUntil(
-        MutableFact(1),
+        Fact(1),
         (_) => throw StateError('condition'),
       );
       await expectLater(wait, throwsStateError);
     });
 
     test('outlasts a failure of the awaited rule', () async {
-      final input = MutableFact(0);
-      final rule = DerivedFact(() => 10 ~/ input.value);
+      final input = Fact(0);
+      final rule = Fact.derived(() => 10 ~/ input.value);
       final wait = scope.waitUntil(rule, (v) => v == 5);
       input.value = 2;
       expect((await wait, errors.length), (true, 1));
@@ -389,9 +389,9 @@ void main() {
 
   group('require', () {
     test('makes a nullable rule absent', () {
-      final input = MutableFact<int?>(null);
-      final next = DerivedFact<int?>(() => require(input) + 1);
-      final last = DerivedFact<int?>(() => require(next) + 1).subscribed();
+      final input = Fact<int?>(null);
+      final next = Fact<int?>.derived(() => require(input) + 1);
+      final last = Fact<int?>.derived(() => require(next) + 1).subscribed();
       expect((next.value, last.value), (null, null));
       input.value = 1;
       expect(last.value, 3);
@@ -400,8 +400,8 @@ void main() {
     });
 
     test('fails any other rule until the value arrives', () {
-      final input = MutableFact<int?>(null, label: 'input');
-      final rule = DerivedFact(() => require(input) * 2);
+      final input = Fact<int?>(null, label: 'input');
+      final rule = Fact.derived(() => require(input) * 2);
       rule.addListener(() => log.add(rule.value));
       expect(errors, [
         isA<MissingFactException>().having((e) => e.label, 'label', 'input'),

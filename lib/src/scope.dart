@@ -19,7 +19,7 @@ abstract interface class Disposable {
 ///     onChange(query, (_, text) => search(text));
 ///   }
 ///
-///   final query = MutableFact('');
+///   late final query = fact('');
 /// }
 ///
 /// final search = app.own(SearchController());
