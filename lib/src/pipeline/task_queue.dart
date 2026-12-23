@@ -319,10 +319,8 @@ final class _TaskRunSubscription with BaseSubscription<Object?> {
   Future<void> _deliverOutcome() async {
     try {
       final result = await _outcome;
-      // Completing the caller runs its code, which may cancel this task.
-      final wasActive = _task.isActive;
       _task.complete(result);
-      if (!wasActive) {
+      if (!_task.isActive) {
         _outcome = Future<Object?>.value();
         return;
       }

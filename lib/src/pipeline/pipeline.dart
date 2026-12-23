@@ -35,7 +35,10 @@ final class Pipeline implements Disposable {
   /// disposal skips tasks that are still queued: they return null if [R]
   /// allows it and fail with [PipelineCancelled] otherwise.
   Future<R> run<R>(Future<R> Function(PipelineEventContext context) task) {
-    final completer = Completer<R>.sync();
+    // Not a sync completer: the caller must continue after the transformer has
+    // heard that this task is done. Otherwise `droppable` would drop a task
+    // that the caller submits right after this one.
+    final completer = Completer<R>();
     _queue.add(
       _Task(task, completer, _queue, acceptsNull: _acceptsNull<R>()),
     );
