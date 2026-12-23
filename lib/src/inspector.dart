@@ -2,7 +2,7 @@ import 'dart:collection';
 import 'dart:math';
 
 import 'package:evidence/src/event.dart';
-import 'package:evidence/src/fact.dart';
+import 'package:evidence/src/fact/fact.dart';
 import 'package:evidence/src/observer.dart';
 import 'package:listen/listen.dart';
 

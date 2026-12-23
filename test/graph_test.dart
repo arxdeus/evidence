@@ -1,5 +1,5 @@
 import 'package:evidence/evidence.dart';
-import 'package:evidence/src/fact.dart' show FactGraph, FactNode;
+import 'package:evidence/src/fact/fact.dart' show FactGraph, FactNode;
 
 import 'support.dart';
 

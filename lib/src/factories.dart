@@ -1,5 +1,5 @@
 import 'package:evidence/src/event.dart';
-import 'package:evidence/src/fact.dart';
+import 'package:evidence/src/fact/fact.dart';
 import 'package:evidence/src/pipeline/pipeline.dart';
 import 'package:evidence/src/scope.dart';
 import 'package:listen/listen.dart';
