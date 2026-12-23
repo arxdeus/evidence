@@ -125,7 +125,7 @@ void main() {
           throwsStateError,
         );
         expect(await pipeline.run((_) async => 1), 1);
-        await pipeline.close();
+        await pipeline.dispose(force: false);
       });
     }
 
@@ -166,7 +166,7 @@ void main() {
       final required = pipeline.run<int>(task);
       await turn();
 
-      pipeline.dispose();
+      unawaited(pipeline.dispose());
       expect(await nullable, isNull);
       await expectLater(required, throwsA(isA<PipelineCancelled>()));
       gate.complete();
@@ -182,7 +182,7 @@ void main() {
         unawaited(pipeline.run<int>((_) => gate.future));
         unawaited(pipeline.run<int>((_) async => 1));
         await turn();
-        pipeline.dispose();
+        unawaited(pipeline.dispose());
         await turn();
         gate.complete(0);
         await turn();
@@ -191,13 +191,15 @@ void main() {
     });
   });
 
-  group('closing', () {
+  group('graceful disposal', () {
     test('finishes queued tasks and deactivates new ones', () async {
       final tasks = start(sequential());
       final accepted = Future.wait([tasks.run('a'), tasks.run('b')]);
       await turn();
-      var isClosed = false;
-      final closing = tasks.pipeline.close().then((_) => isClosed = true);
+      var isDone = false;
+      final disposal = tasks.pipeline
+          .dispose(force: false)
+          .then((_) => isDone = true);
       final late = tasks.run('late');
       expect(tasks.isActive('late'), isFalse);
       expect(tasks.isActive('a'), isTrue);
@@ -205,9 +207,9 @@ void main() {
       expect(await late, 'late');
 
       await tasks.finish('a');
-      expect((tasks.isActive('b'), isClosed), (true, false));
+      expect((tasks.isActive('b'), isDone), (true, false));
       await tasks.finish('b');
-      await closing;
+      await disposal;
       expect(await accepted, ['a', 'b']);
       expect(tasks.log, ['+a', '+late', '-late', '-a', '+b', '-b']);
     });
@@ -220,12 +222,14 @@ void main() {
       ]);
       await turn();
       await turn();
-      var isClosed = false;
-      final closing = tasks.pipeline.close().then((_) => isClosed = true);
+      var isDone = false;
+      final disposal = tasks.pipeline
+          .dispose(force: false)
+          .then((_) => isDone = true);
       await tasks.finish('b');
-      expect(isClosed, isFalse);
+      expect(isDone, isFalse);
       await tasks.finish('a');
-      await closing;
+      await disposal;
       expect(await results, ['a', 'b']);
     });
 
@@ -235,43 +239,41 @@ void main() {
         pipeline.run<int>((_) async => throw StateError('last')),
         throwsStateError,
       );
-      await pipeline.close();
+      await pipeline.dispose(force: false);
       await failed;
     });
 
     test('can be requested by a task', () async {
       final pipeline = Pipeline(transformer: sequential());
-      late Future<void> closing;
+      late Future<void> disposal;
       final result = pipeline.run((_) async {
-        closing = pipeline.close();
+        disposal = pipeline.dispose(force: false);
         return 1;
       });
       expect(await result, 1);
-      await closing;
+      await disposal;
     });
 
     for (final MapEntry(key: name, value: transformer) in _strategies.entries) {
       test('completes when idle and $name', () async {
         final pipeline = Pipeline(transformer: transformer);
         await pipeline.run((_) async => 1);
-        await pipeline.close();
-        await pipeline.close();
-        pipeline
-          ..dispose()
-          ..dispose();
+        await pipeline.dispose(force: false);
+        await pipeline.dispose(force: false);
+        await pipeline.dispose();
         // A late task still runs, but is told not to do anything.
         expect(await pipeline.run((c) async => c.isActive), isFalse);
       });
     }
   });
 
-  group('disposal', () {
+  group('forced disposal', () {
     test('deactivates the running task and skips the queue', () async {
       final tasks = start(sequential());
       final running = tasks.run('a');
       final queued = tasks.run('b');
       await turn();
-      tasks.pipeline.dispose();
+      unawaited(tasks.pipeline.dispose());
       expect(tasks.isActive('a'), isFalse);
       expect(await queued, isNull);
 
@@ -284,24 +286,24 @@ void main() {
       final tasks = start(concurrent());
       final results = Future.wait([tasks.run('a'), tasks.run('b')]);
       await turn();
-      tasks.pipeline.dispose();
+      unawaited(tasks.pipeline.dispose());
       expect((tasks.isActive('a'), tasks.isActive('b')), (false, false));
       await tasks.finish('a');
       await tasks.finish('b');
       expect(await results, ['a', 'b']);
     });
 
-    test('interrupts closing', () async {
+    test('interrupts a graceful one', () async {
       final tasks = start(sequential());
       final running = tasks.run('a');
       final queued = tasks.run('b');
       await turn();
-      final closing = tasks.pipeline.close();
-      tasks.pipeline.dispose();
+      final disposal = tasks.pipeline.dispose(force: false);
+      unawaited(tasks.pipeline.dispose());
       expect(tasks.isActive('a'), isFalse);
       expect(await queued, isNull);
       await tasks.finish('a');
-      await closing;
+      await disposal;
       expect(await running, 'a');
       expect(tasks.log, ['+a', '-a']);
     });
@@ -330,7 +332,7 @@ void main() {
       expect(await returned, [1, 2]);
       await turn();
       expect(results, [1, 2]);
-      await pipeline.close();
+      await pipeline.dispose(force: false);
     });
 
     test('that ends early settles the queue', () async {
@@ -348,19 +350,19 @@ void main() {
       expect(await queued, isNull);
       await required;
       expect(tasks.log, ['+a', '-a']);
-      await tasks.pipeline.close();
+      await tasks.pipeline.dispose(force: false);
     });
 
-    test('that ends early completes pending closing', () async {
+    test('that ends early completes a pending disposal', () async {
       final tasks = start(firstOnly);
       final first = tasks.run('a');
       final queued = tasks.run('b');
       await turn();
-      final closing = tasks.pipeline.close();
+      final disposal = tasks.pipeline.dispose(force: false);
       await tasks.finish('a');
       expect(await first, 'a');
       expect(await queued, isNull);
-      await closing;
+      await disposal;
     });
   });
 

@@ -6,6 +6,4 @@
 /// ```
 library;
 
-export 'package:evidence/src/fact.dart' show FactFailure, FactGraph;
 export 'package:evidence/src/inspector.dart';
-export 'package:evidence/src/observer.dart';

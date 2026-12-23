@@ -35,7 +35,9 @@ extension Synchronizations on Scope {
     // A synchronous stream may emit, finish or end this scope before `listen`
     // returns, so the release exists before the subscription.
     StreamSubscription<T>? subscription;
-    final link = onDispose(() => unawaited(subscription?.cancel()));
+    final link = own(
+      Release(this, () => unawaited(subscription?.cancel())),
+    );
     final opened = stream.listen(
       (data) {
         if (!isDisposed) onData(data);
@@ -146,20 +148,20 @@ extension Synchronizations on Scope {
   }
 
   /// Calls [callback] every [interval].
-  Disposable periodic(Duration interval, void Function() callback) {
-    if (isDisposed) return onDispose(_ignore);
-    return onDispose(Timer.periodic(interval, (_) => callback()).cancel);
+  void periodic(Duration interval, void Function() callback) {
+    if (isDisposed) return;
+    onDispose(Timer.periodic(interval, (_) => callback()).cancel);
   }
 
   /// Calls [callback] once, after [duration].
-  Disposable delay(Duration duration, void Function() callback) {
-    if (isDisposed) return onDispose(_ignore);
-    late final Disposable link;
+  void delay(Duration duration, void Function() callback) {
+    if (isDisposed) return;
+    late final Release link;
     final timer = Timer(duration, () {
       link.dispose();
       callback();
     });
-    return link = onDispose(timer.cancel);
+    link = own(Release(this, timer.cancel));
   }
 
   /// Waits until the value of [source] satisfies [test], starting with the

@@ -27,24 +27,26 @@ are measurements of these workloads, not thresholds.
 
 | Workload | 6acf895 | Independent core |
 | --- | ---: | ---: |
-| Write, 1 listener | 11.9 ns | 27.5 ns |
-| Write, 8 listeners | 29.5 ns | 45.8 ns |
-| Emit, 1 listener | 11.9 ns | 20.3 ns |
-| Emit, 8 listeners | 55.6 ns | 130.4 ns |
-| Open a scope, react to one write, close it | 258.4 ns | 274.7 ns |
-| Lazy diamond, write and read | 88.9 ns | 68.0 ns |
-| Live diamond, write and read | 97.6 ns | 124.9 ns |
-| Switch active input | 46.6 ns | 65.9 ns |
-| Update one of 8 inputs | 57.6 ns | 77.5 ns |
-| 150,000 live rules with two sources each (`pairs`) | 95.3 MB RSS | 126.2 MB RSS |
-| The same rules kept alive by one scope (`kept`) | 95.3 MB RSS | 165.2 MB RSS |
-| 150,000 empty scopes | 24.4 MB RSS | 22.1 MB RSS |
+| Write, 1 listener | 11.9 ns | 27.0 ns |
+| Write, 8 listeners | 29.5 ns | 46.4 ns |
+| Emit, 1 listener | 11.9 ns | 20.1 ns |
+| Emit, 8 listeners | 55.6 ns | 129.3 ns |
+| Open a scope, react to one write, close it | 258.4 ns | 275.9 ns |
+| Lazy diamond, write and read | 88.9 ns | 101.0 ns |
+| Live diamond, write and read | 97.6 ns | 150.9 ns |
+| Switch active input | 46.6 ns | 77.5 ns |
+| Update one of 8 inputs | 57.6 ns | 96.8 ns |
+| 150,000 live rules with two sources each (`pairs`) | 95.3 MB RSS | 121 to 151 MB RSS |
+| The same rules kept alive by one scope (`kept`) | 95.3 MB RSS | 159.5 MB RSS |
+| 150,000 empty scopes | 24.4 MB RSS | 21.7 MB RSS |
 
 In `6acf895` a rule was kept alive by a flag, so both memory rows share one
 measurement. The memory of `6acf895` was measured once.
 
-The core trades speed for size on purpose. A fact keeps a version and compares it
-with the epoch of the graph instead of caching what each reader has observed, and
-events use the broadcast controller of the platform. The inlining hints in
-`fact.dart` are worth about 8 to 25 percent of the
-time of fact operations, so measure before removing them.
+The `pairs` row is a range because the heap grows in large steps: three runs gave
+121, 151 and 151 MB.
+
+The core trades speed for size on purpose. It has no version counters: a rule
+keeps the outcomes it has read and compares them by identity, and a rule without
+subscribers checks all its inputs on every read. Events use the broadcast
+controller of the platform.

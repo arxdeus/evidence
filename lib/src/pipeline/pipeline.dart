@@ -31,9 +31,9 @@ final class Pipeline implements Disposable {
   /// supplies its own outcome even if it is cancelled, so check
   /// [PipelineEventContext.isActive] before applying side effects.
   ///
-  /// After [close] or [dispose], the task runs at once with an inactive
-  /// context. [dispose] also skips the tasks that are still queued: they return
-  /// null if [R] allows it and fail with [PipelineCancelled] otherwise.
+  /// After [dispose], the task runs at once with an inactive context. A forced
+  /// disposal skips tasks that are still queued: they return null if [R]
+  /// allows it and fail with [PipelineCancelled] otherwise.
   Future<R> run<R>(Future<R> Function(PipelineEventContext context) task) {
     final completer = Completer<R>.sync();
     _queue.add(
@@ -47,16 +47,15 @@ final class Pipeline implements Disposable {
     _ => false,
   };
 
-  /// Stops the pipeline once the accepted tasks have finished.
+  /// Stops the pipeline.
   ///
-  /// They stay active until then. Only the first call waits for them, and
-  /// [dispose] can still interrupt it.
-  Future<void> close() => _queue.dispose(force: false);
-
-  /// Cancels all tasks: skips the queued ones and makes the running ones
-  /// inactive.
+  /// Skips the queued tasks and makes the running ones inactive. Without
+  /// [force] all accepted tasks finish first and stay active until then.
+  ///
+  /// Only the first call waits for the tasks. A forced call can interrupt one
+  /// that is not.
   @override
-  void dispose() => unawaited(_queue.dispose(force: true));
+  Future<void> dispose({bool force = true}) => _queue.dispose(force: force);
 }
 
 /// Tells a running pipeline task whether it should continue.
@@ -109,7 +108,7 @@ typedef EventMapper<E, R> = Stream<R> Function(E event);
 
 /// Reports that a queued task was discarded before it started.
 ///
-/// Happens on disposal, or if a custom transformer ends early.
+/// Happens on a forced disposal, or if a custom transformer ends early.
 ///
 /// Only tasks with a non-nullable result fail with it. Others return null.
 final class PipelineCancelled implements Exception {
