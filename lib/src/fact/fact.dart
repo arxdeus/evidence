@@ -16,8 +16,8 @@ part 'rule_state.dart';
 //    its listeners.
 // 2. The graph settles: it checks stale rules and then calls listeners, so they
 //    never see a mix of old and new values.
-// 3. A rule compares the outcomes of its inputs with those it has read and runs
-//    only if one of them is another object.
+// 3. A rule compares the identities of its inputs with those it has read and
+//    runs only if one of them is another object.
 //
 // A rule without subscribers is not in the lists of its inputs, so nobody tells
 // it about writes. It checks its inputs on read, once per outermost read.
@@ -54,8 +54,12 @@ sealed class FactNode<T> implements ValueListenable<T> {
   /// The first input, in read order.
   _Edge? get _inputs => null;
 
-  /// Identifies what a rule sees when it reads this value.
-  Object? get _outcome;
+  /// An object that is replaced whenever this value changes.
+  ///
+  /// A rule keeps the one it has read and later compares it with the current
+  /// one. Usually the value itself, but a failure, a cycle or a custom equality
+  /// needs another object.
+  Object? get _identity;
 
   /// Whether listeners or subscribed rules depend on this value.
   bool get hasListeners => _dependents != null || _listeners != null;
@@ -215,7 +219,7 @@ final class Fact<T> extends FactNode<T> {
   }) => _DerivedFact(compute, label, equality);
 
   @override
-  Object? get _outcome => _equality ?? _value;
+  Object? get _identity => _equality ?? _value;
 
   /// The changes of this fact, without its current value.
   ///
@@ -226,7 +230,7 @@ final class Fact<T> extends FactNode<T> {
   @override
   @pragma('vm:prefer-inline')
   T get value {
-    _Graph.reader?._record(this, _outcome);
+    _Graph.reader?._record(this, _identity);
     return _value;
   }
 

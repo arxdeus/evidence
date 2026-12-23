@@ -18,14 +18,14 @@ final class _DerivedFact<T> extends FactNode<T> {
   _RuleState _state = _RuleState.none;
 
   @override
-  Object? get _outcome =>
+  Object? get _identity =>
       _state.isRunning ? _nothing : _failure ?? _equality ?? _value;
 
   @override
   T get value {
     _refresh();
     // Record a cycle too, so that its members recover together.
-    _Graph.reader?._record(this, _outcome);
+    _Graph.reader?._record(this, _identity);
     if (_state.isRunning) {
       _Graph.hasCycles = true;
       throw CyclicDerivationError(label);
@@ -200,25 +200,25 @@ final class _DerivedFact<T> extends FactNode<T> {
   /// cursor. Any other read inserts an edge there, and the edges left behind
   /// the last read are dropped in the end.
   @pragma('vm:prefer-inline')
-  void _record(FactNode<Object?> source, Object? outcome) {
+  void _record(FactNode<Object?> source, Object? identity) {
     final cursor = _Graph.cursor;
     final next = cursor == null ? _inputs : cursor.nextInput;
     if (next == null || !identical(next.source, source)) {
-      return _insert(source, outcome, cursor, next);
+      return _insert(source, identity, cursor, next);
     }
-    next.outcome = outcome;
+    next.identity = identity;
     _Graph.cursor = next;
     _Graph.recorded?.add(source);
   }
 
   void _insert(
     FactNode<Object?> source,
-    Object? outcome,
+    Object? identity,
     _Edge? cursor,
     _Edge? next,
   ) {
     if (cursor != null && _hasRecorded(source, cursor)) return;
-    final edge = _Graph.cursor = _Edge(source, this, outcome, next);
+    final edge = _Graph.cursor = _Edge(source, this, identity, next);
     if (cursor == null) {
       _inputs = edge;
     } else {
@@ -271,13 +271,13 @@ final class _DerivedFact<T> extends FactNode<T> {
 /// Belongs to the inputs of [target] and, while that has subscribers, also to
 /// the dependents of [source].
 final class _Edge {
-  _Edge(this.source, this.target, this.outcome, this.nextInput);
+  _Edge(this.source, this.target, this.identity, this.nextInput);
 
   final FactNode<Object?> source;
   final _DerivedFact<Object?> target;
 
-  /// The outcome of [source] that [target] has read.
-  Object? outcome;
+  /// The identity of [source] when [target] has read it.
+  Object? identity;
 
   _Edge? nextInput;
 
@@ -289,7 +289,7 @@ final class _Edge {
   bool get isAttached =>
       previous != null || identical(source._dependents, this);
 
-  /// Whether [target] would read another outcome now.
+  /// Whether [source] has changed since [target] has read it.
   @pragma('vm:prefer-inline')
   bool get isOutdated {
     final source = this.source;
@@ -298,6 +298,6 @@ final class _Edge {
       // Only the next evaluation can tell whether the cycle is still there.
       if (source._state.isRunning) return true;
     }
-    return !identical(source._outcome, outcome);
+    return !identical(source._identity, identity);
   }
 }
