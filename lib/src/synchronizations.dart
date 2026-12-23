@@ -166,27 +166,8 @@ extension Synchronizations on Scope {
     bool Function(T value) test, {
     Duration? timeout,
   }) {
-    final result = Completer<bool>();
-    final wait = Scope()
-      ..onDispose(() {
-        if (!result.isCompleted) result.complete(false);
-      });
-    void check() {
-      if (result.isCompleted || _hasFailed(source)) return;
-      try {
-        if (!test(source.value)) return;
-        result.complete(true);
-      } on Object catch (error, stack) {
-        result.completeError(error, stack);
-      }
-      wait.dispose();
-    }
-
-    own(wait);
-    wait._observe(source, check);
-    if (timeout != null) wait.delay(timeout, wait.dispose);
-    if (!wait.isDisposed) check();
-    return result.future;
+    final wait = own(_Wait(source, test))..start(timeout);
+    return wait.result;
   }
 
   void _observe(ValueListenable<Object?> source, void Function() listener) {
@@ -231,4 +212,37 @@ final class _Subscribed<T> extends Link {
 
   @override
   void end() => unawaited(subscription?.cancel());
+}
+
+/// A pending [Synchronizations.waitUntil], which ends with its result.
+final class _Wait<T> with Scope {
+  _Wait(this._source, this._test);
+
+  final ValueListenable<T> _source;
+  final bool Function(T value) _test;
+  final _result = Completer<bool>();
+
+  Future<bool> get result => _result.future;
+
+  void start(Duration? timeout) {
+    onDispose(() => _finish(false));
+    _observe(_source, _check);
+    if (timeout != null) delay(timeout, dispose);
+    _check();
+  }
+
+  void _check() {
+    if (isDisposed || Synchronizations._hasFailed(_source)) return;
+    try {
+      if (_test(_source.value)) _finish(true);
+    } on Object catch (error, stack) {
+      _finish(Future.error(error, stack));
+    }
+  }
+
+  void _finish(FutureOr<bool> outcome) {
+    // The condition itself may have ended the scope.
+    if (!_result.isCompleted) _result.complete(outcome);
+    dispose();
+  }
 }
