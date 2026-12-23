@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:devtools_app_shared/ui.dart';
 import 'package:evidence_devtools_extension/src/connection/app_connection.dart';
 import 'package:evidence_devtools_extension/src/heap/inspection.dart';
+import 'package:evidence_devtools_extension/src/ui/style.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// An object of the app. Its parts are loaded when it is opened.
@@ -96,7 +97,9 @@ class _ObjectTreeState extends State<ObjectTree> {
                 Expanded(
                   child: Text(
                     node.text,
-                    style: theme.fixedFontStyle,
+                    style: theme.fixedFontStyle.copyWith(
+                      color: theme.colorScheme.ofValue(node.text),
+                    ),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),

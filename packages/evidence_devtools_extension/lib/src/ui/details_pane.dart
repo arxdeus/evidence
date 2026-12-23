@@ -5,6 +5,7 @@ import 'package:evidence_devtools_extension/src/inspector_controller.dart';
 import 'package:evidence_devtools_extension/src/ui/common.dart';
 import 'package:evidence_devtools_extension/src/ui/events_view.dart';
 import 'package:evidence_devtools_extension/src/ui/object_tree.dart';
+import 'package:evidence_devtools_extension/src/ui/style.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// Everything about the selected object.
@@ -16,68 +17,55 @@ class DetailsPane extends StatelessWidget {
   final InspectorController inspector;
 
   @override
-  Widget build(BuildContext context) =>
-      Watch(inspector.selection, (context, selection) {
-        if (selection == null) {
-          return const Hint('Select something to see its details.');
-        }
-        return Watch(
-          inspector.snapshot,
-          (context, snapshot) => snapshot == null
-              ? const SizedBox()
-              : _buildDetails(context, snapshot, selection.id),
+  Widget build(BuildContext context) => Panel(
+    child: Watch(inspector.selection, (context, selection) {
+      if (selection == null) {
+        return const Hint(
+          'Select something to see its details.',
+          icon: Icons.ads_click,
         );
-      });
-
-  Widget _buildDetails(BuildContext context, Snapshot snapshot, int id) =>
-      Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          AreaPaneHeader(
-            title: Text(snapshot.nameOf(id) ?? 'No longer in memory'),
-            roundedTopBorder: false,
-            includeTopBorder: false,
-            actions: [
-              DevToolsButton.iconOnly(
-                icon: Icons.refresh,
-                tooltip: 'Look at the object again',
-                outlined: false,
-                onPressed: inspector.inspectAgain,
-              ),
-              DevToolsButton.iconOnly(
-                icon: Icons.close,
-                tooltip: 'Close',
-                outlined: false,
-                onPressed: () => inspector.selection.value = null,
-              ),
-            ],
-          ),
-          Expanded(
-            child: ListView(
-              padding: const EdgeInsets.all(denseSpacing),
-              children: [
-                ..._describe(snapshot, id),
-                Watch(
-                  inspector.isGone,
-                  (context, isGone) => isGone
-                      ? const Text('The object is no longer in memory.')
-                      : const SizedBox(),
-                ),
-                Watch(
-                  inspector.inspection,
-                  (context, inspection) => inspection == null
-                      ? const SizedBox()
-                      : _Inspected(
-                          inspector,
-                          inspection,
-                          key: ObjectKey(inspection),
-                        ),
-                ),
-              ],
-            ),
-          ),
-        ],
+      }
+      return Watch(
+        inspector.snapshot,
+        (context, snapshot) => snapshot == null
+            ? const SizedBox()
+            : _buildDetails(snapshot, selection.id),
       );
+    }),
+  );
+
+  Widget _buildDetails(Snapshot snapshot, int id) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      _Header(inspector, snapshot, id),
+      Expanded(
+        child: ListView(
+          // Another object starts at the top.
+          key: ValueKey(id),
+          padding: const EdgeInsets.all(defaultSpacing),
+          children: [
+            ..._describe(snapshot, id),
+            Watch(
+              inspector.isGone,
+              (context, isGone) => isGone
+                  ? const Text('The object is no longer in memory.')
+                  : const SizedBox(),
+            ),
+            Watch(
+              inspector.inspection,
+              (context, inspection) => inspection == null
+                  ? const SizedBox()
+                  : _Inspected(
+                      inspector,
+                      inspection,
+                      key: ObjectKey(inspection),
+                    ),
+            ),
+          ],
+        ),
+      ),
+    ],
+  );
 
   List<Widget> _describe(Snapshot snapshot, int id) {
     if (snapshot.facts[id] case final fact?) return _describeFact(fact);
@@ -100,15 +88,16 @@ class DetailsPane extends StatelessWidget {
   }
 
   List<Widget> _describeFact(FactInfo fact) => [
-    _Property('Kind', FactIcon.describe(fact)),
+    _ValueCard(fact),
+    _Property('Kind', FactBadge.describe(fact)),
     _Property('Type', fact.type),
     if (fact.label case final label?) _Property('Label', label),
     if (fact.field case final field?) _Property('Field', field),
     if (fact.hasCustomEquality)
       const _Property('Equality', 'decided by the app'),
+    _Property('Listeners', '${fact.listenerCount}'),
     if (fact.isDerived) _links('Reads', fact.inputs),
     _links('Read by rules', fact.readers),
-    _Property('Listeners', '${fact.listenerCount}'),
     _links('Observed by scopes', fact.observers),
   ];
 
@@ -123,8 +112,10 @@ class DetailsPane extends StatelessWidget {
       if (scope.links.where((link) => link.kind == kind).toList()
           case final links when links.isNotEmpty)
         _Section(_titleOf(kind), [
-          for (final link in links)
-            NameLink(inspector, link.target, fallback: link.type),
+          _Chips([
+            for (final link in links)
+              ObjectChip(inspector, link.target, fallback: link.type),
+          ]),
         ]),
   ];
 
@@ -138,7 +129,104 @@ class DetailsPane extends StatelessWidget {
 
   Widget _links(String title, List<int> ids) => ids.isEmpty
       ? const SizedBox()
-      : _Section(title, [for (final id in ids) NameLink(inspector, id)]);
+      : _Section(title, [
+          _Chips([for (final id in ids) ObjectChip(inspector, id)]),
+        ]);
+}
+
+/// The name of the object in the color of its kind.
+class _Header extends StatelessWidget {
+  const _Header(this.inspector, this.snapshot, this.id);
+
+  final InspectorController inspector;
+  final Snapshot snapshot;
+  final int id;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final kind = ObjectKind.of(snapshot, id);
+    final color = kind?.colorIn(colors) ?? colors.subtleTextColor;
+    return Container(
+      padding: const EdgeInsets.fromLTRB(12, 10, 6, 10),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          colors: [
+            color.withValues(alpha: 0.22),
+            color.withValues(alpha: 0.03),
+          ],
+        ),
+        border: Border(bottom: BorderSide(color: colors.hairline)),
+      ),
+      child: Row(
+        spacing: densePadding,
+        children: [
+          KindBadge(kind?.icon ?? Icons.help_outline, color: color, size: 30),
+          const SizedBox(width: densePadding),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  snapshot.nameOf(id) ?? 'No longer in memory',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.headlineSmall,
+                ),
+                if (kind != null)
+                  Text(
+                    kind.name,
+                    style: theme.regularTextStyleWithColor(color),
+                  ),
+              ],
+            ),
+          ),
+          DevToolsButton.iconOnly(
+            icon: Icons.refresh,
+            tooltip: 'Look at the object again',
+            outlined: false,
+            onPressed: inspector.inspectAgain,
+          ),
+          DevToolsButton.iconOnly(
+            icon: Icons.close,
+            tooltip: 'Close',
+            outlined: false,
+            onPressed: () => inspector.selection.value = null,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// The value in large letters. Lights up when it changes.
+class _ValueCard extends StatelessWidget {
+  const _ValueCard(this.fact);
+
+  final FactInfo fact;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = Theme.of(context).colorScheme.ofFact(fact);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: defaultSpacing),
+      child: Flash(
+        trigger: fact.value,
+        color: color,
+        borderRadius: panelRadius,
+        child: Container(
+          padding: const EdgeInsets.all(defaultSpacing),
+          decoration: BoxDecoration(
+            color: color.withValues(alpha: 0.08),
+            borderRadius: panelRadius,
+            border: Border.all(color: color.withValues(alpha: 0.35)),
+          ),
+          child: ValueText(fact, fontSize: 18, maxLines: 4),
+        ),
+      ),
+    );
+  }
 }
 
 /// What only a closer look has told.
@@ -152,7 +240,8 @@ class _Inspected extends StatelessWidget {
   Widget build(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
-      if (inspection.value case final value?)
+      // The snapshot already shows a value without parts, and a newer one.
+      if (inspection.value case final value? when value.isExpandable)
         _Section('Content, as of the last look', [
           ObjectTree(inspector.connection, value),
         ]),
@@ -179,7 +268,7 @@ class _CodeText extends StatelessWidget {
   @override
   Widget build(BuildContext context) => SelectableText(
     '${location.name}\n$location',
-    style: Theme.of(context).fixedFontStyle,
+    style: Theme.of(context).fixedFontStyle.copyWith(height: 1.5),
   );
 }
 
@@ -191,12 +280,12 @@ class _Property extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.only(bottom: densePadding),
+    padding: const EdgeInsets.only(bottom: denseRowSpacing),
     child: Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         SizedBox(
-          width: 100,
+          width: 90,
           child: Text(name, style: Theme.of(context).subtleTextStyle),
         ),
         Expanded(
@@ -210,6 +299,19 @@ class _Property extends StatelessWidget {
   );
 }
 
+class _Chips extends StatelessWidget {
+  const _Chips(this.children);
+
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) => Wrap(
+    spacing: denseRowSpacing,
+    runSpacing: denseRowSpacing,
+    children: children,
+  );
+}
+
 class _Section extends StatelessWidget {
   const _Section(this.title, this.children);
 
@@ -217,15 +319,18 @@ class _Section extends StatelessWidget {
   final List<Widget> children;
 
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.symmetric(vertical: densePadding),
+  Widget build(BuildContext context) => Container(
+    width: double.infinity,
+    margin: const EdgeInsets.only(top: denseSpacing),
+    padding: const EdgeInsets.all(denseSpacing),
+    decoration: BoxDecoration(
+      borderRadius: smallRadius,
+      border: Border.all(color: Theme.of(context).colorScheme.hairline),
+    ),
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
-      spacing: borderPadding,
-      children: [
-        Text(title, style: Theme.of(context).subtleTextStyle),
-        ...children,
-      ],
+      spacing: denseRowSpacing,
+      children: [Caption(title), ...children],
     ),
   );
 }

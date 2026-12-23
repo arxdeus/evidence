@@ -9,7 +9,7 @@ void main() {
     final layers = layout({
       1: [],
       2: [1],
-      3: [1, 2],
+      3: [2],
       4: [],
     }).layers;
     expect(layers.map((layer) => layer.toSet()), [
@@ -17,6 +17,31 @@ void main() {
       {2},
       {3},
     ]);
+  });
+
+  test('gives a long edge its own place in every layer that it passes', () {
+    final result = layout({
+      1: [],
+      2: [1],
+      3: [2],
+      4: [1, 3],
+      5: [1, 3],
+    });
+    final bends = result.bendsBetween(1, 4);
+    expect(bends, hasLength(2));
+    expect(result.bendsBetween(1, 5), bends, reason: 'they share the way');
+    expect(result.layers[1].toSet(), {2, bends.first});
+    expect(result.layers[2].toSet(), {3, bends.last});
+    expect(result.bendsBetween(1, 2), isEmpty);
+  });
+
+  test('an edge back to the left has no bends', () {
+    final result = layout({
+      1: [3],
+      2: [1],
+      3: [2],
+    });
+    expect(result.bendsBetween(3, 1), isEmpty);
   });
 
   test('ends on a cycle and keeps every node', () {

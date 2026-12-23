@@ -3,7 +3,10 @@ import 'package:evidence_devtools_extension/src/heap/collector.dart';
 import 'package:evidence_devtools_extension/src/heap/snapshot.dart';
 import 'package:evidence_devtools_extension/src/inspector_controller.dart';
 import 'package:evidence_devtools_extension/src/ui/common.dart';
+import 'package:evidence_devtools_extension/src/ui/style.dart';
 import 'package:material_ui/material_ui.dart';
+
+typedef _Line = ({ScopeInfo scope, int depth});
 
 /// Which lifetime ends which.
 class ScopesView extends StatelessWidget {
@@ -14,31 +17,39 @@ class ScopesView extends StatelessWidget {
   final InspectorController inspector;
 
   @override
-  Widget build(BuildContext context) =>
-      Watch(inspector.snapshot, (context, snapshot) {
-        if (snapshot == null) return const SizedBox();
-        final lines = _flatten(snapshot);
-        if (lines.isEmpty) return const Hint('The app has no scopes.');
-        return Watch(
-          inspector.selection,
-          (context, selection) => ListView.builder(
-            itemExtent: defaultRowHeight,
-            itemCount: lines.length,
-            itemBuilder: (context, index) => _ScopeRow(
-              lines[index].scope,
-              index: index,
-              depth: lines[index].depth,
-              isSelected: selection?.id == lines[index].scope.id,
-              onTap: () =>
-                  inspector.select(Collector.scopes, lines[index].scope.id),
-            ),
-          ),
+  Widget build(BuildContext context) => Watch(
+    inspector.snapshot,
+    (context, snapshot) => Watch(
+      inspector.selection,
+      (context, selection) => snapshot == null
+          ? const SizedBox()
+          : _buildLines(_flatten(snapshot), selection?.id),
+    ),
+  );
+
+  Widget _buildLines(List<_Line> lines, int? selected) {
+    if (lines.isEmpty) {
+      return Hint('The app has no scopes.', icon: ObjectKind.scope.icon);
+    }
+    return ListView.builder(
+      padding: const EdgeInsets.symmetric(vertical: denseSpacing),
+      itemExtent: rowHeight,
+      itemCount: lines.length,
+      itemBuilder: (context, index) {
+        final (:scope, :depth) = lines[index];
+        return _ScopeRow(
+          scope,
+          depth: depth,
+          isSelected: selected == scope.id,
+          onTap: () => inspector.select(Collector.scopes, scope.id),
         );
-      });
+      },
+    );
+  }
 
   /// The tree from top to bottom. Every scope appears once, even in a cycle.
-  static List<({ScopeInfo scope, int depth})> _flatten(Snapshot snapshot) {
-    final lines = <({ScopeInfo scope, int depth})>[];
+  static List<_Line> _flatten(Snapshot snapshot) {
+    final lines = <_Line>[];
     final shown = <int>{};
     void add(ScopeInfo scope, int depth) {
       if (!shown.add(scope.id)) return;
@@ -64,14 +75,12 @@ class ScopesView extends StatelessWidget {
 class _ScopeRow extends StatelessWidget {
   const _ScopeRow(
     this.scope, {
-    required this.index,
     required this.depth,
     required this.isSelected,
     required this.onTap,
   });
 
   final ScopeInfo scope;
-  final int index;
   final int depth;
   final bool isSelected;
   final VoidCallback onTap;
@@ -79,39 +88,84 @@ class _ScopeRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final color = scope.isDisposed
+        ? colors.error
+        : ObjectKind.scope.colorIn(colors);
     return SelectableRow(
-      index: index,
-      indent: depth,
       isSelected: isSelected,
       onTap: onTap,
+      accent: color,
       children: [
-        Icon(
-          scope.isDisposed ? Icons.warning_amber : Icons.data_object,
-          size: defaultIconSize,
-          color: scope.isDisposed ? theme.colorScheme.error : null,
+        for (var i = 1; i <= depth; i++) _Guide(isLast: i == depth),
+        KindBadge(
+          scope.isDisposed ? Icons.warning_amber : ObjectKind.scope.icon,
+          color: color,
         ),
-        TextCell(scope.type, flex: 2),
         TextCell(
-          scope.isDisposed
-              ? 'disposed, but still in memory'
-              : _describeLinks(scope),
+          scope.type,
+          flex: 2,
+          style: theme.regularTextStyle.copyWith(fontWeight: FontWeight.w500),
+        ),
+        Expanded(
           flex: 3,
-          style: scope.isDisposed
-              ? theme.errorTextStyle
-              : theme.subtleTextStyle,
+          child: scope.isDisposed
+              ? Align(
+                  alignment: Alignment.centerLeft,
+                  child: Pill('disposed, but still in memory', color: color),
+                )
+              : _Links(scope),
         ),
       ],
     );
   }
+}
 
-  static String _describeLinks(ScopeInfo scope) {
-    final counts = <LinkKind, int>{};
-    for (final link in scope.links) {
-      counts.update(link.kind, (count) => count + 1, ifAbsent: () => 1);
-    }
-    return [
-      for (final MapEntry(key: kind, value: count) in counts.entries)
-        '${kind.name} $count',
-    ].join(', ');
+/// The branch from a parent to its child.
+class _Guide extends StatelessWidget {
+  const _Guide({required this.isLast});
+
+  final bool isLast;
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+    width: largeSpacing,
+    child: isLast
+        ? Icon(
+            Icons.subdirectory_arrow_right,
+            size: defaultIconSize,
+            color: Theme.of(context).colorScheme.subtleTextColor,
+          )
+        : null,
+  );
+}
+
+/// How many things of each kind a scope will end.
+class _Links extends StatelessWidget {
+  const _Links(this.scope);
+
+  final ScopeInfo scope;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return Row(
+      spacing: denseRowSpacing,
+      children: [
+        for (final kind in LinkKind.values)
+          if (scope.links.where((link) => link.kind == kind).length
+              case final count when count > 0)
+            Flexible(
+              child: Pill('${kind.name} $count', color: _colorOf(kind, colors)),
+            ),
+      ],
+    );
   }
+
+  static Color _colorOf(LinkKind kind, ColorScheme colors) => switch (kind) {
+    LinkKind.owns => ObjectKind.scope.colorIn(colors),
+    LinkKind.observes => ObjectKind.fact.colorIn(colors),
+    LinkKind.listens => ObjectKind.event.colorIn(colors),
+    LinkKind.calls || LinkKind.other => colors.subtleTextColor,
+  };
 }
