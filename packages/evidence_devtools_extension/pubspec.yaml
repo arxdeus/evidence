@@ -10,6 +10,8 @@ environment:
 dependencies:
   devtools_app_shared: ^0.6.0
   devtools_extensions: ^0.6.0
+  evidence:
+    path: ../..
   flutter:
     sdk: flutter
   material_ui: ^1.4.0
@@ -17,8 +19,6 @@ dependencies:
 
 dev_dependencies:
   arxdeus_lints: ^1.0.0
-  evidence:
-    path: ../..
   evidence_devtools:
     path: ../evidence_devtools
   flutter_test:

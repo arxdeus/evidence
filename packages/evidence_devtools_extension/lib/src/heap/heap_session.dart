@@ -1,4 +1,4 @@
-import 'package:evidence_devtools_extension/src/snapshot/collector.dart';
+import 'package:evidence_devtools_extension/src/heap/collector.dart';
 import 'package:vm_service/vm_service.dart';
 
 /// One look into the heap of an isolate.
