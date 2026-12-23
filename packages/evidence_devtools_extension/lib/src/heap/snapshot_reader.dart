@@ -1,6 +1,6 @@
-import 'package:evidence_devtools_extension/src/snapshot/collector.dart';
-import 'package:evidence_devtools_extension/src/snapshot/heap_session.dart';
-import 'package:evidence_devtools_extension/src/snapshot/snapshot.dart';
+import 'package:evidence_devtools_extension/src/heap/collector.dart';
+import 'package:evidence_devtools_extension/src/heap/heap_session.dart';
+import 'package:evidence_devtools_extension/src/heap/snapshot.dart';
 import 'package:vm_service/vm_service.dart';
 
 /// Reads the state of evidence from [session].

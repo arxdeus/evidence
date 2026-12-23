@@ -1,8 +1,8 @@
-import 'package:evidence_devtools_extension/src/snapshot/collector.dart';
-import 'package:evidence_devtools_extension/src/snapshot/heap_session.dart';
-import 'package:evidence_devtools_extension/src/snapshot/inspection.dart';
-import 'package:evidence_devtools_extension/src/snapshot/snapshot.dart';
-import 'package:evidence_devtools_extension/src/snapshot/snapshot_reader.dart';
+import 'package:evidence_devtools_extension/src/heap/collector.dart';
+import 'package:evidence_devtools_extension/src/heap/heap_session.dart';
+import 'package:evidence_devtools_extension/src/heap/inspection.dart';
+import 'package:evidence_devtools_extension/src/heap/snapshot.dart';
+import 'package:evidence_devtools_extension/src/heap/snapshot_reader.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'running_app.dart';

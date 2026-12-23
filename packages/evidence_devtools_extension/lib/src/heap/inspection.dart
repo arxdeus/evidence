@@ -1,5 +1,5 @@
-import 'package:evidence_devtools_extension/src/snapshot/collector.dart';
-import 'package:evidence_devtools_extension/src/snapshot/heap_session.dart';
+import 'package:evidence_devtools_extension/src/heap/collector.dart';
+import 'package:evidence_devtools_extension/src/heap/heap_session.dart';
 import 'package:vm_service/vm_service.dart';
 
 /// What only a look at the object itself can tell.
