@@ -1,5 +1,5 @@
 import 'package:evidence/evidence.dart';
-import 'package:evidence/src/fact.dart' show FactGraph;
+import 'package:evidence/src/fact.dart' show FactGraph, FactNode;
 
 import 'support.dart';
 
@@ -257,6 +257,10 @@ void main() {
   });
 
   group('derived rules', () {
+    test('are not facts, so nobody can write to them', () {
+      expect(Fact.derived(() => 1), isNot(isA<Fact<int>>()));
+    });
+
     test('are lazy, cached and detached without subscribers', () {
       final source = Fact(1);
       var evaluations = 0;
@@ -307,7 +311,7 @@ void main() {
     test('check a shared input once per read', () {
       final source = Fact(1);
       var evaluations = 0;
-      var rule = source;
+      ValueListenable<int> rule = source;
       for (var i = 0; i < 40; i++) {
         final input = rule;
         rule = Fact.derived(() {
@@ -432,11 +436,11 @@ void main() {
 
   group('errors', () {
     test('a direct or indirect cycle is reported', () {
-      late Fact<int> self;
+      late ValueListenable<int> self;
       self = Fact.derived(() => self.value);
       expect(() => self.value, throwsA(isA<CyclicDerivationError>()));
 
-      late Fact<int> a;
+      late ValueListenable<int> a;
       final b = Fact.derived(() => a.value);
       a = Fact.derived(() => b.value);
       expect(() => a.value, throwsA(isA<CyclicDerivationError>()));
@@ -445,7 +449,7 @@ void main() {
     test('members of a cycle recover together', () {
       for (final isSubscribed in [false, true]) {
         final isCyclic = Fact(true);
-        late final Fact<int> b;
+        late final ValueListenable<int> b;
         final a = Fact.derived(() => isCyclic.value ? b.value : 1);
         b = Fact.derived(() => a.value + 1);
         if (isSubscribed) b.subscribed();
@@ -460,19 +464,6 @@ void main() {
         b.unsubscribe();
         expect(isCyclic.hasListeners, isFalse);
       }
-    });
-
-    test('a derived fact cannot be written', () {
-      final source = Fact(1);
-      final next = Fact.derived(() => source.value + 1, label: 'next');
-      final isNamed = isStateError.having(
-        (e) => e.message,
-        'message',
-        contains('next'),
-      );
-      expect(() => next.value = 5, throwsA(isNamed));
-      expect(() => next.update((value) => value + 1), throwsA(isNamed));
-      expect(next.value, 2);
     });
 
     test('a rule may not write facts', () {
@@ -544,12 +535,12 @@ void main() {
         input.value = 0;
       });
       expect(errors, hasLength(1));
-      expect(rule.listenerCount, 1);
+      expect((rule as FactNode<int>).listenerCount, 1);
     });
 
     test('a recovery is announced even if a batch ends on null', () {
       final input = Fact(1);
-      final rule = Fact<int?>.derived(
+      final rule = Fact.derived<int?>(
         () => switch (input.value) {
           < 0 => throw StateError('negative'),
           0 => null,
@@ -589,7 +580,7 @@ void main() {
     });
 
     test('a detached rule only throws to its reader', () {
-      final rule = Fact<int>.derived(() => throw StateError('no'));
+      final rule = Fact.derived<int>(() => throw StateError('no'));
       expect(() => rule.value, throwsStateError);
       expect(errors, isEmpty);
     });
@@ -632,23 +623,6 @@ void main() {
       await turn();
       expect(seen, [1, 2]);
       await subscription.cancel();
-    });
-
-    test('of a derived fact connects it only while subscribed', () async {
-      final source = Fact(1);
-      final doubled = Fact.derived(() => source.value * 2);
-      final seen = <int>[];
-      final subscription = doubled.stream.listen(seen.add);
-      expect(source.hasListeners, isTrue);
-
-      batch(() {
-        source.value = 2;
-        source.value = 3;
-      });
-      await turn();
-      expect(seen, [6]);
-      await subscription.cancel();
-      expect(source.hasListeners, isFalse);
     });
   });
 }

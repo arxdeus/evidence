@@ -73,15 +73,14 @@ extension Synchronizations on Scope {
   );
 
   /// Creates a fact that follows [source], a listenable from outside the graph.
-  Fact<T> watch<T>(ValueListenable<T> source, {String? label}) {
-    final copy = Fact(source.value);
-    _observe(source, () => copy.value = source.value);
-    // Derived, so that nobody can write to it.
-    return Fact.derived(() => copy.value, label: label);
+  ValueListenable<T> watch<T>(ValueListenable<T> source, {String? label}) {
+    final fact = Fact(source.value, label: label);
+    _observe(source, () => fact.value = source.value);
+    return fact;
   }
 
   /// Keeps [fact] up to date without other subscribers.
-  void keepAlive(Fact<Object?> fact) => _observe(fact, _ignore);
+  void keepAlive(ValueListenable<Object?> fact) => _observe(fact, _ignore);
 
   static void _ignore() {}
 
@@ -98,7 +97,8 @@ extension Synchronizations on Scope {
       final previous = current;
       current = source.value;
       // A fact decides by its own equality what counts as a change.
-      if (source is Fact<T> || previous != current) handler(previous, current);
+      if (source is! FactNode<T> && previous == current) return;
+      handler(previous, current);
     });
   }
 
@@ -206,5 +206,5 @@ extension Synchronizations on Scope {
 
   /// Whether [source] is a failed rule, which reports its error by itself.
   static bool _hasFailed(ValueListenable<Object?> source) =>
-      source is Fact<Object?> && source.outcome is FactFailure;
+      source is FactNode<Object?> && source.outcome is FactFailure;
 }

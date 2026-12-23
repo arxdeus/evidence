@@ -16,32 +16,11 @@ import 'package:listen/listen.dart';
 // A rule without subscribers is not in the lists of its inputs, so nobody tells
 // it about writes. It checks its inputs on read, once per outermost read.
 
-/// A piece of state: written directly or computed from other facts.
+/// A value in the graph: a [Fact] or the result of a rule.
 ///
-/// Reading [value] inside a rule makes this fact an input of the rule. A fact
-/// needs no disposal. It holds no resources and is collected like any object.
-sealed class Fact<T> implements ValueListenable<T> {
-  /// Creates a state that starts with [initial] and changes through [value].
-  ///
-  /// Writing a value that is the same by [equality] changes nothing.
-  factory Fact(T initial, {String? label, bool Function(T, T)? equality}) =
-      _SourceFact<T>;
-
-  /// Creates a state computed by [compute], a pure function of other facts.
-  ///
-  /// The rule runs on demand and is subscribed to its inputs only while
-  /// something is subscribed to this fact.
-  ///
-  /// An error is an outcome like any other: every read throws it until an input
-  /// changes. A fact with subscribers also reports it to the zone, and calls the
-  /// listeners once the rule recovers.
-  factory Fact.derived(
-    T Function() compute, {
-    String? label,
-    bool Function(T, T)? equality,
-  }) = _DerivedFact<T>;
-
-  Fact._(this.label, this._equality) {
+/// Reading [value] inside a rule makes it an input of the rule.
+sealed class FactNode<T> implements ValueListenable<T> {
+  FactNode._(this.label, this._equality) {
     Observer.current?.created(this);
   }
 
@@ -64,12 +43,6 @@ sealed class Fact<T> implements ValueListenable<T> {
   bool _isPending = false;
   Object? _before;
 
-  late final _controller = StreamController<T>.broadcast(
-    sync: true,
-    onListen: () => addListener(_forward),
-    onCancel: () => removeListener(_forward),
-  );
-
   FactFailure? get _failure => null;
 
   /// Stands for the value if a custom equality decides what counts as a change:
@@ -79,31 +52,8 @@ sealed class Fact<T> implements ValueListenable<T> {
   /// Identifies what a rule sees when it reads this fact.
   Object? get _outcome => _equality == null ? _value : _token;
 
-  /// The current value.
-  ///
-  /// Throws the error of the rule if it has failed.
-  @override
-  T get value;
-
-  /// Publishes the change at once or at the end of the outermost [batch].
-  ///
-  /// Throws a [StateError] if this fact is derived, and inside a rule: it
-  /// computes a value and has no effects.
-  set value(T next);
-
-  /// Writes the value computed from the current one.
-  void update(T Function(T current) transform) =>
-      value = transform(untracked(() => value));
-
   /// Whether listeners or subscribed rules depend on this fact.
   bool get hasListeners => _dependents != null || _listeners != null;
-
-  /// The changes of this fact, without its current value.
-  ///
-  /// A paused subscription receives them after it resumes.
-  Stream<T> get stream => _controller.stream;
-
-  void _forward() => _controller.add(_value);
 
   /// Called after the first subscriber is added.
   void _activate() {}
@@ -218,11 +168,45 @@ sealed class Fact<T> implements ValueListenable<T> {
   }
 }
 
-final class _SourceFact<T> extends Fact<T> {
-  _SourceFact(T initial, {String? label, bool Function(T, T)? equality})
+/// A piece of state.
+///
+/// A fact needs no disposal. It holds no resources and is collected like any
+/// object.
+final class Fact<T> extends FactNode<T> {
+  /// Creates a state that starts with [initial] and changes through [value].
+  ///
+  /// Writing a value that is the same by [equality] changes nothing.
+  Fact(T initial, {String? label, bool Function(T, T)? equality})
     : super._(label, equality) {
     _value = initial;
   }
+
+  /// Creates a value computed by [compute], a pure function of facts.
+  ///
+  /// It cannot be written. The rule runs on demand and is subscribed to its
+  /// inputs only while something listens to the result.
+  ///
+  /// An error is an outcome like any other: every read throws it until an input
+  /// changes. While something listens, the error also goes to the zone, and the
+  /// listeners are called once the rule recovers.
+  static ValueListenable<T> derived<T>(
+    T Function() compute, {
+    String? label,
+    bool Function(T, T)? equality,
+  }) => _DerivedFact(compute, label: label, equality: equality);
+
+  late final _controller = StreamController<T>.broadcast(
+    sync: true,
+    onListen: () => addListener(_forward),
+    onCancel: () => removeListener(_forward),
+  );
+
+  /// The changes of this fact, without its current value.
+  ///
+  /// A paused subscription receives them after it resumes.
+  Stream<T> get stream => _controller.stream;
+
+  void _forward() => _controller.add(_value);
 
   @override
   @pragma('vm:prefer-inline')
@@ -231,7 +215,10 @@ final class _SourceFact<T> extends Fact<T> {
     return _value;
   }
 
-  @override
+  /// Publishes the change at once or at the end of the outermost [batch].
+  ///
+  /// Throws a [StateError] inside a rule: it computes a value and has no
+  /// effects.
   @pragma('vm:prefer-inline')
   set value(T next) {
     final graph = _graph;
@@ -246,9 +233,12 @@ final class _SourceFact<T> extends Fact<T> {
     _invalidateDependents();
     graph.settle();
   }
+
+  /// Writes the value computed from the current one.
+  void update(T Function(T current) transform) => value = transform(_value);
 }
 
-final class _DerivedFact<T> extends Fact<T> {
+final class _DerivedFact<T> extends FactNode<T> {
   _DerivedFact(this._compute, {String? label, bool Function(T, T)? equality})
     : super._(label, equality);
 
@@ -288,11 +278,6 @@ final class _DerivedFact<T> extends Fact<T> {
     }
     return _value;
   }
-
-  @override
-  set value(T next) => throw StateError(
-    'Cannot write ${label ?? 'a fact'}: it is derived',
-  );
 
   @override
   void _activate() {
@@ -425,7 +410,7 @@ final class _DerivedFact<T> extends Fact<T> {
   /// cursor. Any other read inserts an edge there, and the edges left behind
   /// the last read are dropped in the end.
   @pragma('vm:prefer-inline')
-  void _record(Fact<Object?> source) {
+  void _record(FactNode<Object?> source) {
     if (identical(source._recordedBy, this)) return;
     source._recordedBy = this;
 
@@ -496,8 +481,9 @@ R untracked<R>(R Function() read) {
 ///
 /// A rule with a nullable type then becomes `null` itself. Any other rule fails
 /// with a [MissingFactException].
-T require<T extends Object>(Fact<T?> fact) =>
-    fact.value ?? (throw MissingFactException(fact.label));
+T require<T extends Object>(ValueListenable<T?> fact) =>
+    fact.value ??
+    (throw MissingFactException(fact is FactNode<T?> ? fact.label : null));
 
 /// A fact passed to [require] has no value.
 final class MissingFactException implements Exception {
@@ -535,10 +521,10 @@ final class CyclicDerivationError extends StateError {
 }
 
 /// The place of a fact in the graph, for the inspector.
-extension FactGraph on Fact<Object?> {
+extension FactGraph on FactNode<Object?> {
   /// The facts read by the last evaluation, in order.
-  List<Fact<Object?>> get inputs => switch (this) {
-    _SourceFact() => const [],
+  List<FactNode<Object?>> get inputs => switch (this) {
+    Fact() => const [],
     final _DerivedFact<Object?> rule => [
       for (var edge = rule._inputs; edge != null; edge = edge.nextInput)
         edge.source,
@@ -559,13 +545,13 @@ extension FactGraph on Fact<Object?> {
 
   /// Whether [lastOutcome] exists.
   bool get isComputed => switch (this) {
-    _SourceFact() => true,
+    Fact() => true,
     final _DerivedFact<Object?> rule => rule._isComputed,
   };
 
   /// Whether the graph keeps [lastOutcome] up to date.
   bool get isCurrent => switch (this) {
-    _SourceFact() => true,
+    Fact() => true,
     final _DerivedFact<Object?> rule => rule._isSubscribed,
   };
 
@@ -587,7 +573,7 @@ extension FactGraph on Fact<Object?> {
 final class _Edge {
   _Edge(this.source, this.target, this.outcome);
 
-  final Fact<Object?> source;
+  final FactNode<Object?> source;
   final _DerivedFact<Object?> target;
 
   /// The outcome of [source] that [target] has read.
@@ -607,7 +593,7 @@ final class _Graph {
   final stale = ListQueue<_DerivedFact<Object?>>();
 
   /// The facts with listeners to call.
-  final changed = ListQueue<Fact<Object?>>();
+  final changed = ListQueue<FactNode<Object?>>();
 
   /// The rules without subscribers that the current read has checked.
   final detached = <_DerivedFact<Object?>>[];

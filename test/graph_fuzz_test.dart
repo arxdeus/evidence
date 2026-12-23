@@ -41,7 +41,7 @@ final class _Fuzzer {
   final Random _random;
   final _state = <int>[];
   final _sources = <Fact<int>>[];
-  final _facts = <Fact<int>>[];
+  final _facts = <ValueListenable<int>>[];
   final _rules = <int Function(int Function(int index) read)>[];
   final _listeners = <int, void Function()>{};
   final _calls = <int, List<int>>{};

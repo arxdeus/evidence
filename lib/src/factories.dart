@@ -2,6 +2,7 @@ import 'package:evidence/src/event.dart';
 import 'package:evidence/src/fact.dart';
 import 'package:evidence/src/pipeline/pipeline.dart';
 import 'package:evidence/src/scope.dart';
+import 'package:listen/listen.dart';
 
 /// Short names for the parts of a controller.
 ///
@@ -22,8 +23,8 @@ extension Factories on Scope {
     bool Function(T, T)? equality,
   }) => Fact(initial, label: label, equality: equality);
 
-  /// Creates a [Fact] computed by [compute].
-  Fact<T> derived<T>(
+  /// Creates a value computed by [compute]. See [Fact.derived].
+  ValueListenable<T> derived<T>(
     T Function() compute, {
     String? label,
     bool Function(T, T)? equality,

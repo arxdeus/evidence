@@ -1,6 +1,6 @@
 import 'package:evidence/evidence.dart';
 import 'package:evidence/inspector.dart';
-import 'package:evidence/src/fact.dart' show FactGraph;
+import 'package:evidence/src/fact.dart' show FactGraph, FactNode;
 
 import 'support.dart';
 
@@ -43,13 +43,13 @@ void main() {
     });
 
     test('shows the error of a failed rule', () {
-      final broken = Fact<int>.derived(() => throw StateError('no'));
+      final broken = Fact.derived<int>(() => throw StateError('no'));
       expect(inspector.explain(broken).value, 'failed: Bad state: no');
       expect(errors, isEmpty);
     });
 
     test('stops at a cycle', () {
-      late final Fact<int> b;
+      late final ValueListenable<int> b;
       final a = Fact.derived(() => b.value, label: 'a');
       b = Fact.derived(() => a.value, label: 'b');
       final reasons = <String>[];
@@ -60,6 +60,10 @@ void main() {
         node = node.causes.single;
       }
       expect(reasons, ['a derived', 'b derived', 'a cycle']);
+    });
+
+    test('needs a fact', () {
+      expect(() => inspector.explain(ExternalValue(1)), throwsArgumentError);
     });
 
     test('needs no installation and hides values by default', () {
@@ -101,7 +105,10 @@ void main() {
       final source = Fact(1);
       final rule = Fact.derived(() => source.value + 1)..value;
       source.value = 2;
-      expect([rule.value, ...rule.inputs], [3, same(source)]);
+      expect(
+        [rule.value, ...(rule as FactNode<int>).inputs],
+        [3, same(source)],
+      );
     });
 
     test('survives a value that cannot be printed', () {
@@ -119,7 +126,7 @@ void main() {
       final keep = [
         Fact('Ann', label: 'user.name'),
         Fact(1, label: 'device 42'),
-        Fact<int>.derived(() => fail('must not evaluate'), label: 'lazy'),
+        Fact.derived<int>(() => fail('must not evaluate'), label: 'lazy'),
       ];
       mode.value = _Mode.busy;
       Event<String>(label: 'open').emit('secret');

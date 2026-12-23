@@ -54,7 +54,7 @@ base class ExternalValue<T> implements ValueListenable<T> {
 }
 
 /// Subscribes a listener that does nothing, to keep a rule up to date.
-extension Subscribed<F extends Fact<Object?>> on F {
+extension Subscribed<F extends ValueListenable<Object?>> on F {
   F subscribed() => this..addListener(_ignore);
   void unsubscribe() => removeListener(_ignore);
 }
