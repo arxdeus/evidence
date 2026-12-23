@@ -1,5 +1,5 @@
-import 'package:evidence/src/next/fact.dart';
-import 'package:evidence/src/next/scope.dart';
+import 'package:evidence/src/fact.dart';
+import 'package:evidence/src/scope.dart';
 
 /// A conclusion that several independent grounds can support.
 ///

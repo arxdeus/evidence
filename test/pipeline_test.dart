@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:evidence/evidence.dart';
-import 'package:test/test.dart';
 
 import 'support.dart';
 
@@ -369,15 +368,15 @@ void main() {
 
   test('disposing the scope forces its pipeline to stop', () async {
     final scope = Scope();
-    final tasks = _Tasks(scope.pipeline(transformer: sequential()));
+    final tasks = start(sequential());
+    scope.onDispose(() => unawaited(tasks.pipeline.dispose(force: true)));
     final running = tasks.run('a');
     final queued = tasks.run('b');
     await turn();
-    final disposal = scope.dispose();
+    scope.dispose();
     expect(tasks.isActive('a'), isFalse);
     expect(await queued, isNull);
     await tasks.finish('a');
     expect(await running, 'a');
-    await disposal;
   });
 }

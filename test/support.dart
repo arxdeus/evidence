@@ -1,8 +1,27 @@
 import 'dart:async';
 
 import 'package:evidence/evidence.dart';
-import 'package:evidence/inspector.dart';
-import 'package:test/test.dart';
+import 'package:test/test.dart' as t;
+
+export 'package:test/test.dart' hide test;
+
+/// The errors that have reached the zone of the running [test].
+final errors = <Object>[];
+
+/// Runs [body] in a zone that collects uncaught [errors].
+void test(String name, FutureOr<void> Function() body) => t.test(name, () {
+  errors.clear();
+  final done = Completer<void>();
+  runZonedGuarded(() async {
+    try {
+      await body();
+      done.complete();
+    } on Object catch (error, stack) {
+      done.completeError(error, stack);
+    }
+  }, (error, _) => errors.add(error));
+  return done.future;
+});
 
 /// A listenable from outside the graph.
 ///
@@ -34,17 +53,13 @@ base class ExternalValue<T> implements ValueListenable<T> {
   }
 }
 
+/// Subscribes a listener that does nothing, to keep a rule up to date.
+extension Subscribed<F extends Fact<Object?>> on F {
+  F subscribed() => this..addListener(_ignore);
+  void unsubscribe() => removeListener(_ignore);
+}
+
+void _ignore() {}
+
 /// Lets pending microtasks and zero-length timers run.
 Future<void> turn() => Future<void>.delayed(Duration.zero);
-
-/// Fails if [scope] still holds anything that disposal would release.
-void expectNoResources(Scope scope) {
-  expect(scope.children, isEmpty, reason: 'children');
-  expect(scope.usage, (
-    subscriptions: 0,
-    timers: 0,
-    attachments: 0,
-    callbacks: 0,
-  ));
-  expect(scope.bindings, isEmpty, reason: 'bindings');
-}

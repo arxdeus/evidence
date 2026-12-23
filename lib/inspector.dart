@@ -1,13 +1,11 @@
-/// Snapshots, explanations and traces for debugging a scope tree.
+/// Traces, explanations and error reports for debugging.
 ///
 /// ```dart
-/// print(scope.inspect());
-/// print(fact.explain());
+/// final inspector = Inspector(describe: (_, value) => '$value')..install();
+/// print(inspector.explain(fact));
 /// ```
 library;
 
-export 'package:evidence/src/inspector/diagnostics.dart' show FactId, ScopeId;
-export 'package:evidence/src/inspector/snapshots.dart';
-export 'package:evidence/src/inspector/trace.dart';
-export 'package:evidence/src/scope/scope.dart'
-    show FactInspector, ScopeInspector;
+export 'package:evidence/src/fact.dart' show FactFailure, FactGraph;
+export 'package:evidence/src/inspector.dart';
+export 'package:evidence/src/observer.dart';

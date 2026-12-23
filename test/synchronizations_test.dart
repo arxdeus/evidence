@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:evidence/src/next/evidence.dart';
+import 'package:evidence/evidence.dart';
 
 import 'support.dart';
 

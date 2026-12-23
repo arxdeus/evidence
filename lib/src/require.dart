@@ -1,4 +1,4 @@
-import 'package:evidence/src/next/fact.dart';
+import 'package:evidence/src/fact.dart';
 
 /// Returns the value of [fact], or ends the current rule if it is `null`.
 ///

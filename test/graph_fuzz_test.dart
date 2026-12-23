@@ -1,23 +1,25 @@
 import 'dart:math';
 
 import 'package:evidence/evidence.dart';
-import 'package:test/test.dart';
+
+import 'support.dart';
 
 /// A value, or `null` for a rule that has failed.
 typedef _Outcome = int?;
 
 /// Drives a random graph and compares it with a plain recursive evaluation.
 final class _Fuzzer {
-  _Fuzzer(int seed) : _random = Random(seed) {
+  _Fuzzer(int seed, {required this.hasCycles}) : _random = Random(seed) {
     for (var i = 0; i < _sourceCount; i++) {
-      final source = _scope.source(i);
+      final source = MutableFact(i);
       _state.add(i);
       _sources.add(source);
       _facts.add(source);
     }
     for (var i = 0; i < 9; i++) {
       final reads = [
-        for (var k = 0; k < 4; k++) _random.nextInt(_facts.length),
+        for (var k = 0; k < 4; k++)
+          _random.nextInt(hasCycles ? _sourceCount + 9 : _facts.length),
       ];
       final failure = _random.nextInt(12);
       int rule(int Function(int index) read) {
@@ -29,14 +31,14 @@ final class _Fuzzer {
       }
 
       _rules.add(rule);
-      _facts.add(_scope.derived(() => rule((index) => _facts[index].value)));
+      _facts.add(DerivedFact(() => rule((index) => _facts[index].value)));
     }
   }
 
   static const _sourceCount = 4;
 
+  final bool hasCycles;
   final Random _random;
-  final _scope = Scope(errorReporter: (_, _, {meta}) {});
   final _state = <int>[];
   final _sources = <MutableFact<int>>[];
   final _facts = <Fact<int>>[];
@@ -45,9 +47,15 @@ final class _Fuzzer {
   final _calls = <int, List<int>>{};
 
   _Outcome _expected(int index) {
-    int evaluate(int index) => index < _sourceCount
-        ? _state[index]
-        : _rules[index - _sourceCount](evaluate);
+    final running = <int>{};
+    int evaluate(int index) {
+      if (index < _sourceCount) return _state[index];
+      if (!running.add(index)) throw CyclicDerivationError(null);
+      final value = _rules[index - _sourceCount](evaluate);
+      running.remove(index);
+      return value;
+    }
+
     return _outcomeOf(() => evaluate(index));
   }
 
@@ -56,8 +64,11 @@ final class _Fuzzer {
   static _Outcome _outcomeOf(int Function() read) {
     try {
       return read();
-    } on FormatException {
-      return null;
+    } on Object catch (error) {
+      if (error is FormatException || error is CyclicDerivationError) {
+        return null;
+      }
+      rethrow;
     }
   }
 
@@ -69,7 +80,7 @@ final class _Fuzzer {
   void _compare(int index) =>
       expect(_actual(index), _expected(index), reason: 'value of $index');
 
-  void _writeMany() => _scope.batch(() {
+  void _writeMany() => batch(() {
     for (var left = _random.nextInt(5); left >= 0; left--) {
       _write();
       if (_random.nextBool()) _compare(_random.nextInt(_facts.length));
@@ -91,8 +102,6 @@ final class _Fuzzer {
     for (final MapEntry(key: index, value: old) in before.entries) {
       final now = _expected(index);
       final calls = _calls[index] ?? const <int>[];
-      // A rule that fails and recovers within a batch may repeat its value.
-      if (now == old && calls.length == 1 && calls.single == now) continue;
       expect(
         calls,
         [if (now != null && now != old) now],
@@ -120,14 +129,19 @@ final class _Fuzzer {
     _listeners.forEach((index, listener) {
       _facts[index].removeListener(listener);
     });
+    // Subscribed members of a cycle keep each other.
+    if (hasCycles) return;
     expect(_sources.where((source) => source.hasListeners), isEmpty);
   }
 }
 
 void main() {
-  test('random graphs agree with a plain evaluation', () {
-    for (var seed = 0; seed < 1000; seed++) {
-      _Fuzzer(seed).run();
-    }
-  });
+  for (final hasCycles in [false, true]) {
+    final kind = hasCycles ? 'cyclic' : 'acyclic';
+    test('random $kind graphs agree with a plain evaluation', () {
+      for (var seed = 0; seed < 1000; seed++) {
+        _Fuzzer(seed, hasCycles: hasCycles).run();
+      }
+    });
+  }
 }

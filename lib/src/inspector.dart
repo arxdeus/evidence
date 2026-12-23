@@ -1,10 +1,10 @@
 import 'dart:collection';
 import 'dart:math';
 
-import 'package:evidence/src/next/event.dart';
-import 'package:evidence/src/next/fact.dart';
-import 'package:evidence/src/next/observer.dart';
-import 'package:evidence/src/next/require.dart';
+import 'package:evidence/src/event.dart';
+import 'package:evidence/src/fact.dart';
+import 'package:evidence/src/observer.dart';
+import 'package:evidence/src/require.dart';
 
 /// Records changes and explains where values come from.
 ///

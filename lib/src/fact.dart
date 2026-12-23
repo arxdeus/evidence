@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:collection';
 
-import 'package:evidence/src/next/observer.dart';
+import 'package:evidence/src/observer.dart';
 import 'package:listen/listen.dart';
 
 // How a change travels:
