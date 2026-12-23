@@ -23,23 +23,24 @@ includes the runtime and heap headroom, not just live Dart objects.
 
 Median of five process runs, Dart 3.14.3 AOT on macOS arm64, no observer
 installed. `6acf895` is the last revision whose facts belonged to a scope,
-`35febd8` is the independent core before it was optimized. These are
-measurements of these workloads, not thresholds.
+`35febd8` is the independent core before it was optimized, `953f0ca` is the
+fastest version. After it the graph was split into small functions for
+readability. These are measurements of these workloads, not thresholds.
 
-| Workload | 6acf895 | 35febd8 | Now |
-| --- | ---: | ---: | ---: |
-| Write, 1 listener | 11.9 ns | 27.0 ns | 13.8 ns |
-| Write, 8 listeners | 28.9 ns | 46.4 ns | 29.1 ns |
-| Emit, 1 listener | 11.9 ns | 20.1 ns | 10.3 ns |
-| Emit, 8 listeners | 55.6 ns | 129.3 ns | 46.4 ns |
-| Open a scope, react to one write, close it | 258.4 ns | 275.9 ns | 90.4 ns |
-| Lazy diamond, write and read | 86.5 ns | 101.0 ns | 81.0 ns |
-| Live diamond, write and read | 100.7 ns | 150.9 ns | 109.9 ns |
-| Switch active input | 45.4 ns | 77.5 ns | 63.1 ns |
-| Update one of 8 inputs | 58.6 ns | 96.8 ns | 70.5 ns |
-| 150,000 live rules with two sources each (`pairs`) | 95.2 MB | 121 to 151 MB | 95.3 MB |
-| The same rules kept alive by one scope (`kept`) | 95.2 MB | 159.5 MB | 121.5 MB |
-| 150,000 empty scopes | 22.1 MB | 21.7 MB | 21.7 MB |
+| Workload | 6acf895 | 35febd8 | 953f0ca | Now |
+| --- | ---: | ---: | ---: | ---: |
+| Write, 1 listener | 11.9 ns | 27.0 ns | 13.8 ns | 16.4 ns |
+| Write, 8 listeners | 28.9 ns | 46.4 ns | 29.1 ns | 39.7 ns |
+| Emit, 1 listener | 11.9 ns | 20.1 ns | 10.3 ns | 10.4 ns |
+| Emit, 8 listeners | 55.6 ns | 129.3 ns | 46.4 ns | 46.8 ns |
+| Open a scope, react to one write, close it | 258.4 ns | 275.9 ns | 90.4 ns | 93.9 ns |
+| Lazy diamond, write and read | 86.5 ns | 101.0 ns | 81.0 ns | 89.8 ns |
+| Live diamond, write and read | 100.7 ns | 150.9 ns | 109.9 ns | 118.0 ns |
+| Switch active input | 45.4 ns | 77.5 ns | 63.1 ns | 67.4 ns |
+| Update one of 8 inputs | 58.6 ns | 96.8 ns | 70.5 ns | 75.7 ns |
+| 150,000 live rules with two sources each (`pairs`) | 95.2 MB | 121 to 151 MB | 95.3 MB | 95.7 MB |
+| The same rules kept alive by one scope (`kept`) | 95.2 MB | 159.5 MB | 121.5 MB | 129.7 MB |
+| 150,000 empty scopes | 22.1 MB | 21.7 MB | 21.7 MB | not repeated |
 
 The column `35febd8` and the rows for events and scopes in `6acf895` come from
 three earlier runs. In `6acf895` a rule was kept alive by a flag, so both memory
@@ -51,8 +52,8 @@ counters: a rule keeps the outcomes it has read and compares them by identity.
 ## Streams
 
 `Event.stream` and `Fact.stream` do not use `StreamController`. Three
-synchronous broadcast sources with the same behavior were compared, median of
-three process runs:
+synchronous broadcast sources with the same behavior were compared at `953f0ca`,
+median of three process runs:
 
 | Workload | `StreamController.broadcast(sync: true)` | Linked list | `Event` |
 | --- | ---: | ---: | ---: |
