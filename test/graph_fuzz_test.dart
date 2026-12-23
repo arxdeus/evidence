@@ -129,8 +129,6 @@ final class _Fuzzer {
     _listeners.forEach((index, listener) {
       _facts[index].removeListener(listener);
     });
-    // Subscribed members of a cycle keep each other.
-    if (hasCycles) return;
     expect(_sources.where((source) => source.hasListeners), isEmpty);
   }
 }

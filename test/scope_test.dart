@@ -41,14 +41,14 @@ void main() {
     scope
       ..onDispose(() => log.add('first:${child.isDisposed}'))
       ..onDispose(() {
-        log.add('second:${scope.isDisposed}:${scope.owned.length}');
+        log.add('second:${scope.isDisposed}');
         scope
           ..onDispose(() => log.add('late'))
           ..dispose();
       })
       ..dispose()
       ..dispose();
-    expect(log, ['second:true:0', 'late', 'first:false', 'child']);
+    expect(log, ['second:true', 'late', 'first:false', 'child']);
   });
 
   test('a failed cleanup is reported and does not stop the others', () {
@@ -69,7 +69,7 @@ void main() {
   group('own', () {
     test('returns the item and ends it with the scope', () {
       final child = scope.own(Scope());
-      expect(scope.owned, [same(child)]);
+      expect(scope.ownedCount, 1);
       scope.dispose();
       expect(child.isDisposed, isTrue);
     });
@@ -77,13 +77,13 @@ void main() {
     test('ends the item at once if the scope has ended', () {
       scope.dispose();
       expect(scope.own(Scope()).isDisposed, isTrue);
-      expect(scope.owned, isEmpty);
+      expect(scope.ownedCount, 0);
     });
 
     test('forgets a child that has ended before or after', () {
       scope.own(Scope()).dispose();
       scope.own(Scope()..dispose());
-      expect(scope.owned, isEmpty);
+      expect(scope.ownedCount, 0);
     });
 
     test('moves a child between owners', () {
@@ -91,11 +91,8 @@ void main() {
       final child = scope.own(other.own(Scope()));
       other.dispose();
       expect(
-        [child.isDisposed, scope.owned],
-        [
-          false,
-          [same(child)],
-        ],
+        [child.isDisposed, other.ownedCount, scope.ownedCount],
+        [false, 0, 1],
       );
       scope.dispose();
       expect(child.isDisposed, isTrue);
@@ -129,7 +126,7 @@ void main() {
     test('runs an override once however it ends', () {
       const once = ['dispose, disposed: false'];
       scope.own(_Closing(log)).dispose();
-      expect([log, scope.owned], [once, isEmpty]);
+      expect([log, scope.ownedCount], [once, 0]);
 
       log.clear();
       scope.own(Scope()).own(_Closing(log));

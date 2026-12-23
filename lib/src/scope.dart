@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:collection';
 
 import 'package:meta/meta.dart';
 
@@ -27,8 +26,11 @@ abstract interface class Disposable {
 ///
 /// Errors of cleanups go to the zone and do not stop the other cleanups.
 mixin class Scope implements Disposable {
-  LinkedHashSet<Disposable>? _owned;
-  Scope? _parent;
+  /// The newest item, which leads to the older ones.
+  Link? _newest;
+
+  /// The place of this scope in its owner.
+  Link? _place;
   bool _isDisposed = false;
 
   /// Whether this lifetime has ended.
@@ -39,21 +41,17 @@ mixin class Scope implements Disposable {
   /// A scope that has ended ends [item] at once. A scope passed as [item]
   /// leaves its previous owner.
   T own<T extends Disposable>(T item) {
-    if (_isDisposed) {
-      _end(item);
-      return item;
+    if (item is! Scope) {
+      _Owned(item).join(this);
+    } else if (!item._isDisposed) {
+      item._place?.leave();
+      item._place = _Owned(item)..join(this);
     }
-    if (item case final Scope child) {
-      if (child._isDisposed) return item;
-      child._leaveParent();
-      child._parent = this;
-    }
-    (_owned ??= LinkedHashSet.identity()).add(item);
     return item;
   }
 
   /// Runs [release] when this scope ends.
-  void onDispose(void Function() release) => own(Release(this, release));
+  void onDispose(void Function() release) => Release(release).join(this);
 
   /// Ends this scope and everything it owns.
   ///
@@ -66,47 +64,96 @@ mixin class Scope implements Disposable {
   void _release() {
     if (_isDisposed) return;
     _isDisposed = true;
-    _leaveParent();
-    final items = [...?_owned].reversed;
-    _owned = null;
-    items.forEach(_end);
-  }
-
-  void _leaveParent() {
-    _parent?._owned?.remove(this);
-    _parent = null;
-  }
-
-  static void _end(Disposable item) {
-    try {
-      item.dispose();
-    } on Object catch (error, stack) {
-      Zone.current.handleUncaughtError(error, stack);
+    _place?.leave();
+    _place = null;
+    for (var link = _newest; link != null; link = _newest) {
+      link
+        ..leave()
+        .._endGuarded();
     }
-    // An override may have failed before it reached `super.dispose()`.
-    if (item case final Scope scope) scope._release();
   }
 }
 
-/// A callback that can also run and leave its scope earlier.
-final class Release implements Disposable {
-  /// Creates a callback that [_scope] has to own.
-  Release(this._scope, this._callback);
+/// A piece of work in the list of a scope, which it can leave early.
+///
+/// A list of its own, because a set takes several times more memory and time.
+abstract base class Link {
+  Scope? _scope;
+  Link? _newer;
+  Link? _older;
 
-  final Scope _scope;
-  void Function()? _callback;
+  /// Whether the work goes on: its scope lives, and the link has not left it.
+  bool get isActive => _scope?._isDisposed == false;
+
+  /// Stops the work after this link has left the scope.
+  @protected
+  void end();
+
+  /// Becomes the newest item of [scope], or ends at once if that has ended.
+  void join(Scope scope) {
+    if (scope._isDisposed) return _endGuarded();
+    _scope = scope;
+    _older = scope._newest?.._newer = this;
+    scope._newest = this;
+  }
+
+  /// Leaves the scope without stopping the work.
+  void leave() {
+    final scope = _scope;
+    if (scope == null) return;
+    if (_newer case final newer?) {
+      newer._older = _older;
+    } else {
+      scope._newest = _older;
+    }
+    _older?._newer = _newer;
+    _scope = _newer = _older = null;
+  }
+
+  void _endGuarded() {
+    try {
+      end();
+    } on Object catch (error, stack) {
+      Zone.current.handleUncaughtError(error, stack);
+    }
+  }
+}
+
+/// Runs a callback when the scope ends.
+final class Release extends Link {
+  /// Creates a link that ends with [_callback].
+  Release(this._callback);
+
+  final void Function() _callback;
 
   @override
-  void dispose() {
-    final callback = _callback;
-    _callback = null;
-    _scope._owned?.remove(this);
-    callback?.call();
+  void end() => _callback();
+}
+
+final class _Owned extends Link {
+  _Owned(this.item);
+
+  final Disposable item;
+
+  @override
+  void end() {
+    try {
+      item.dispose();
+    } finally {
+      // An override may have failed before it reached `super.dispose()`.
+      if (item case final Scope scope) scope._release();
+    }
   }
 }
 
 /// What a scope would end now, for tests.
 extension OwnedItems on Scope {
-  /// The owned items, oldest first.
-  List<Disposable> get owned => [...?_owned];
+  /// The number of owned items.
+  int get ownedCount {
+    var count = 0;
+    for (var link = _newest; link != null; link = link._older) {
+      count++;
+    }
+    return count;
+  }
 }
