@@ -70,7 +70,7 @@ final class ElementInspector {
     final sources = _Sources(inspector)..add(selected, Relation.self);
     final inherited = _dependenciesOf(selected);
     for (final dependency in inherited) {
-      sources.add(dependency, Relation.self);
+      sources.add(dependency, Relation.self, reader: selected);
     }
     final isTruncated = _searchInside(selected, sources);
     for (final ancestor in chain.skip(index + 1)) {
@@ -195,11 +195,20 @@ final class ElementInspector {
 
   /// The inherited widgets that [element] depends on. Empty in release builds.
   static List<Element> _dependenciesOf(Element element) => [
-    for (final property in element.toDiagnosticsNode().getProperties())
+    for (final property in _propertiesOf(element))
       if (property.name == 'dependencies')
         if (property.value case final Iterable<InheritedElement> found)
           ...found,
   ];
+
+  /// Runs `debugFillProperties` of the app, which may fail.
+  static List<DiagnosticsNode> _propertiesOf(Diagnosticable object) {
+    try {
+      return object.toDiagnosticsNode().getProperties();
+    } on Object {
+      return const [];
+    }
+  }
 
   // Describing a widget.
 
@@ -254,11 +263,10 @@ final class ElementInspector {
     if (element is StatefulElement) ..._factsIn(element.state),
   ];
 
-  static Iterable<Object> _factsIn(Diagnosticable object) => object
-      .toDiagnosticsNode()
-      .getProperties()
-      .map((property) => property.value)
-      .whereType<FactNode<Object?>>();
+  static Iterable<Object> _factsIn(Diagnosticable object) =>
+      _propertiesOf(object)
+          .map((property) => property.value)
+          .whereType<FactNode<Object?>>();
 }
 
 /// Collects sources. The first relation of an object counts.
@@ -271,11 +279,15 @@ final class _Sources {
   final facts = <FactSource>[];
   final others = <OtherSource>[];
 
-  void add(Element element, Relation relation) {
+  /// Adds what [element] listens to, on behalf of [reader] if there is one.
+  void add(Element element, Relation relation, {Element? reader}) {
     for (final object in ElementInspector._listenedBy(element)) {
       final source = _factOf(object) ?? object;
       if (!_seen.add(source)) continue;
-      final name = ElementInspector._nameOf(element);
+      final own = ElementInspector._nameOf(element);
+      final name = reader == null
+          ? own
+          : '${ElementInspector._nameOf(reader)} through $own';
       if (source is FactNode<Object?>) {
         final reading = FactReading(_inspector, source);
         facts.add(FactSource(relation, name, reading));
@@ -286,7 +298,7 @@ final class _Sources {
             name,
             name: describeIdentity(source),
             value: source is ValueListenable<Object?>
-                ? describeWith(_inspector, source, source.value)
+                ? describeWith(_inspector, source, () => source.value)
                 : null,
           ),
         );

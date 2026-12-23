@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math';
 
 import 'package:evidence/inspector.dart';
 import 'package:evidence_flutter_inspector/src/controller.dart';
@@ -78,15 +79,19 @@ class _EvidenceInspectorState extends State<EvidenceInspector> {
         Overlay.wrap(
           child: Theme(
             data: inspectorTheme,
-            child: ValueListenableBuilder(
-              valueListenable: _controller.isActive,
-              builder: (context, isActive, _) => isActive
-                  ? _InspectorLayer(
-                      inspector: widget.inspector,
-                      appKey: _appKey,
-                      onClose: _controller.deactivate,
-                    )
-                  : _buildButton(),
+            // The panel must leave room for the app.
+            child: MediaQuery.withClampedTextScaling(
+              maxScaleFactor: 1.3,
+              child: ValueListenableBuilder(
+                valueListenable: _controller.isActive,
+                builder: (context, isActive, _) => isActive
+                    ? _InspectorLayer(
+                        inspector: widget.inspector,
+                        appKey: _appKey,
+                        onClose: _controller.deactivate,
+                      )
+                    : _buildButton(),
+              ),
             ),
           ),
         ),
@@ -131,6 +136,7 @@ class _InspectorLayer extends StatefulWidget {
 class _InspectorLayerState extends State<_InspectorLayer> {
   static const _refreshInterval = Duration(milliseconds: 600);
   static const _margin = 8.0;
+  static const _minSize = Size(240, 160);
 
   late final Timer _refreshTimer;
 
@@ -259,12 +265,21 @@ class _InspectorLayerState extends State<_InspectorLayer> {
 
   Widget _buildPanel(Inspection inspection) {
     final screen = MediaQuery.sizeOf(context);
-    final area = MediaQuery.paddingOf(
-      context,
-    ).deflateRect(Offset.zero & screen).deflate(_margin);
+    final padding = MediaQuery.paddingOf(context);
+    final keyboard = MediaQuery.viewInsetsOf(context).bottom;
+    final area = Rect.fromLTRB(
+      padding.left + _margin,
+      padding.top + _margin,
+      screen.width - padding.right - _margin,
+      screen.height - max(padding.bottom, keyboard) - _margin,
+    );
+    // A smaller window cuts the panel off.
     final size = Size(
-      area.width.clamp(0, 460),
-      (screen.height * (_isExpanded ? 0.75 : 0.42)).clamp(0, area.height),
+      area.width.clamp(_minSize.width, 460),
+      max(
+        _minSize.height,
+        min(area.height, screen.height * (_isExpanded ? 0.75 : 0.42)),
+      ),
     );
     final docked = Offset(
       area.center.dx - size.width / 2,
@@ -293,8 +308,8 @@ class _InspectorLayerState extends State<_InspectorLayer> {
   }
 
   static Offset _keepIn(Rect area, Offset offset, Size size) => Offset(
-    offset.dx.clamp(area.left, area.right - size.width),
-    offset.dy.clamp(area.top, area.bottom - size.height),
+    max(area.left, min(offset.dx, area.right - size.width)),
+    max(area.top, min(offset.dy, area.bottom - size.height)),
   );
 }
 

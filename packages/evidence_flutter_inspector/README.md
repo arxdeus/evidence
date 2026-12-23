@@ -36,7 +36,8 @@ elsewhere, pass a `controller` and `showsButton: false`.
 
 The inspector exists only in debug builds, unless `isEnabled` says otherwise.
 Values stay hidden, also in reports, unless `Inspector.describe` reveals them.
-Hide personal data there.
+Hide personal data there. Labels of facts are always shown. Keys of widgets are
+shown on the screen, but are not in reports.
 
 ## What it finds
 
@@ -53,6 +54,7 @@ Hide personal data there.
   `Inspector.install`.
 - The trace knows facts by label: facts with the same label share a history, and
   facts without one have none.
+- During a pause, a fact that was not open before shows its newest value.
 - An inspected rule is computed if nobody observes it.
 - Without debug information the names of widgets, their inherited widgets and
   the difference between the widgets of the app and of Flutter are lost.
