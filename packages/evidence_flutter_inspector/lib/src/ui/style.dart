@@ -74,7 +74,9 @@ const panelRadius = BorderRadius.all(Radius.circular(16));
 /// The look of the inspector, independent of the app.
 final inspectorTheme = ThemeData(
   brightness: Brightness.dark,
-  visualDensity: VisualDensity.compact,
+  visualDensity: VisualDensity.standard,
+  // The five buttons of the panel must leave room for the name.
+  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
 );
 
 /// A small button with a picture.
@@ -101,7 +103,7 @@ class ToolButton extends StatelessWidget {
     tooltip: tooltip,
     onPressed: onPressed,
     padding: EdgeInsets.zero,
-    constraints: const BoxConstraints.tightFor(width: 34, height: 34),
+    constraints: const BoxConstraints.tightFor(width: 36, height: 36),
     iconSize: 18,
     icon: Icon(icon),
   );

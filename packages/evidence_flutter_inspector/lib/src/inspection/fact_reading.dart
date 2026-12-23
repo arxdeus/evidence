@@ -26,7 +26,7 @@ final class FactReading {
     return FactReading._(
       inspector,
       fact,
-      value: describeWith(inspector, fact, outcome),
+      value: describeWith(inspector, fact, () => outcome),
       status: switch (outcome) {
         null => FactStatus.absent,
         FactFailure() => FactStatus.failed,
@@ -71,8 +71,10 @@ final class FactReading {
   /// Whether a rule computes the fact.
   bool get isDerived => fact.isDerived;
 
-  /// The facts read by the rule. Read on demand, because the whole tree may be
-  /// huge.
+  /// The facts read by the rule.
+  ///
+  /// Read on the first use, because the whole tree may be huge. They stay the
+  /// same afterwards, but may be newer than this reading.
   late final List<FactReading> inputs = [
     for (final input in fact.inputs) FactReading(_inspector, input),
   ];
@@ -103,10 +105,12 @@ final class FactReading {
     if (outcome is FactFailure) return _reasonOfFailure(fact, outcome);
     final inputs = fact.inputs;
     if (inputs.isEmpty) return 'Computed without reading facts';
-    // `require` ends a rule at the missing input, so that is the last one.
-    if (outcome == null && inputs.last.outcome == null) {
-      return 'Absent. The last fact it read is absent too: '
-          '${labelOf(inputs.last)}';
+    if (outcome == null) {
+      // The rule does not tell which of them has stopped it.
+      final absent = inputs.where((input) => input.outcome == null);
+      final names = absent.map(labelOf).join(', ');
+      if (absent.length == 1) return 'Absent, and so is $names';
+      if (absent.isNotEmpty) return 'Absent, and so are $names';
     }
     return 'Computed from ${inputs.map(labelOf).join(', ')}';
   }
@@ -126,12 +130,17 @@ final class FactReading {
   }
 }
 
-/// Describes [value] of [source] like [inspector] does in its trace.
+/// Describes the value of [source] like [inspector] does in its trace.
 ///
-/// A failing [Inspector.describe] must not break the inspected app.
-String describeWith(Inspector inspector, Object source, Object? value) {
+/// Neither a failing [read] nor a failing [Inspector.describe] may break the
+/// inspected app.
+String describeWith(
+  Inspector inspector,
+  Object source,
+  Object? Function() read,
+) {
   try {
-    return untracked(() => inspector.describe(source, value));
+    return untracked(() => inspector.describe(source, read()));
   } on Object {
     return '<unavailable>';
   }

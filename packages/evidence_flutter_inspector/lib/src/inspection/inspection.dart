@@ -109,7 +109,7 @@ final class Inspection {
   /// The place of the widget on the screen, if it has one.
   final Rect? bounds;
 
-  /// The key of the widget.
+  /// The key of the widget. Not in the report, as it may contain user data.
   final String? keyLabel;
 
   /// The line of code that has created the widget, known in debug builds.
@@ -163,7 +163,6 @@ final class Inspection {
     final out = StringBuffer()
       ..writeln('Widget: ${selected.name}')
       ..writeln('Time: ${time.toUtc().toIso8601String()}');
-    if (keyLabel case final key?) out.writeln('Key: $key');
     if (location case final location?) out.writeln('Created at: $location');
     if (bounds case final bounds?) out.writeln('Bounds: $bounds');
     final above = layers.skip(index + 1).where((it) => it.isImportant);

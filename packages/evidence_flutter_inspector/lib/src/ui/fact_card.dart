@@ -1,7 +1,4 @@
 import 'package:evidence/inspector.dart';
-// The packages are released together, see fact_reading.dart.
-// ignore: implementation_imports
-import 'package:evidence/src/fact/fact.dart' show FactNode;
 import 'package:evidence_flutter_inspector/src/inspection/fact_reading.dart';
 import 'package:evidence_flutter_inspector/src/inspection/inspection.dart';
 import 'package:evidence_flutter_inspector/src/ui/style.dart';
@@ -33,18 +30,34 @@ class FactCard extends StatefulWidget {
   State<FactCard> createState() => _FactCardState();
 }
 
-class _FactCardState extends State<FactCard> {
+class _FactCardState extends State<FactCard>
+    with AutomaticKeepAliveClientMixin {
   late bool _isOpen = widget.isInitiallyOpen;
 
   /// The facts opened one after another, starting below the own one.
-  final _path = <FactNode<Object?>>[];
+  var _path = <FactReading>[];
 
-  void _toggle() => setState(() {
-    _isOpen = !_isOpen;
-    _path.clear();
-  });
+  /// An open card keeps its place in the graph when it is scrolled away.
+  @override
+  bool get wantKeepAlive => _isOpen;
 
-  void _open(FactNode<Object?> fact) => setState(() => _path.add(fact));
+  /// Reads the opened facts again, but not during a pause.
+  @override
+  void didUpdateWidget(FactCard old) {
+    super.didUpdateWidget(old);
+    if (identical(old.source, widget.source)) return;
+    _path = [for (final it in _path) FactReading(widget.inspector, it.fact)];
+  }
+
+  void _toggle() {
+    setState(() {
+      _isOpen = !_isOpen;
+      _path.clear();
+    });
+    updateKeepAlive();
+  }
+
+  void _open(FactReading reading) => setState(() => _path.add(reading));
 
   /// Goes back until [length] opened facts are left.
   void _backTo(int length) =>
@@ -52,6 +65,7 @@ class _FactCardState extends State<FactCard> {
 
   @override
   Widget build(BuildContext context) {
+    super.build(context);
     final FactSource(:reading, :relation, :widgetName) = widget.source;
     final color = reading.status.color;
     return Container(
@@ -86,8 +100,9 @@ class _FactCardState extends State<FactCard> {
   }
 
   List<Widget> _buildDetails(FactReading own) {
-    if (_path.isEmpty) return [_FactDetails(own, onOpen: _open)];
-    final opened = FactReading(widget.inspector, _path.last);
+    final inspector = widget.inspector;
+    if (_path.isEmpty) return [_FactDetails(inspector, own, onOpen: _open)];
+    final opened = _path.last;
     return [
       const SizedBox(height: 6),
       Row(
@@ -107,9 +122,9 @@ class _FactCardState extends State<FactCard> {
                   color: InspectorColors.subtle,
                   onTap: () => _backTo(0),
                 ),
-                for (final (index, fact) in _path.indexed)
+                for (final (index, reading) in _path.indexed)
                   Pill(
-                    FactReading.labelOf(fact),
+                    reading.label,
                     color: index == _path.length - 1
                         ? InspectorColors.text
                         : InspectorColors.subtle,
@@ -121,7 +136,7 @@ class _FactCardState extends State<FactCard> {
         ],
       ),
       _FactLine(opened),
-      _FactDetails(opened, onOpen: _open),
+      _FactDetails(inspector, opened, onOpen: _open),
     ];
   }
 }
@@ -158,10 +173,11 @@ class _FactLine extends StatelessWidget {
 
 /// Why a fact has its value and who depends on it.
 class _FactDetails extends StatelessWidget {
-  const _FactDetails(this.reading, {required this.onOpen});
+  const _FactDetails(this.inspector, this.reading, {required this.onOpen});
 
+  final Inspector inspector;
   final FactReading reading;
-  final ValueChanged<FactNode<Object?>> onOpen;
+  final ValueChanged<FactReading> onOpen;
 
   @override
   Widget build(BuildContext context) => Column(
@@ -183,7 +199,7 @@ class _FactDetails extends StatelessWidget {
         for (final input in reading.inputs)
           GestureDetector(
             behavior: HitTestBehavior.opaque,
-            onTap: () => onOpen(input.fact),
+            onTap: () => onOpen(input),
             child: Padding(
               padding: const EdgeInsets.symmetric(vertical: 5),
               child: Row(
@@ -205,7 +221,7 @@ class _FactDetails extends StatelessWidget {
               Pill(
                 FactReading.labelOf(rule),
                 color: InspectorColors.rule,
-                onTap: () => onOpen(rule),
+                onTap: () => onOpen(FactReading(inspector, rule)),
               ),
           ],
         ),
