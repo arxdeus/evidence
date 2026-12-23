@@ -1,0 +1,268 @@
+import 'dart:collection';
+import 'dart:math';
+
+import 'package:evidence/src/next/event.dart';
+import 'package:evidence/src/next/fact.dart';
+import 'package:evidence/src/next/observer.dart';
+import 'package:evidence/src/next/require.dart';
+
+/// Records changes and explains where values come from.
+///
+/// Costs nothing until it is installed, and then sees what is created from that
+/// moment on. Values stay hidden unless [describe] reveals them.
+///
+/// ```dart
+/// final inspector = Inspector(describe: (_, value) => '$value')..install();
+/// print(inspector.explain(cart.total));
+/// ```
+final class Inspector extends Observer {
+  /// Creates an inspector that keeps the last [capacity] changes and events.
+  Inspector({this.capacity = 500, this.describe = shapeOf}) {
+    RangeError.checkNotNegative(capacity, 'capacity');
+  }
+
+  static const _maxReportLength = 128 * 1024;
+  static final _identifier = RegExp(r'^[A-Za-z_]+(?:\.[a-z_]+)*$');
+
+  /// The maximum length of [trace].
+  final int capacity;
+
+  /// Turns an outcome of a fact or a payload of an event into text.
+  ///
+  /// Receives the source, so that it can reveal some of them and hide others.
+  final String Function(Object source, Object? value) describe;
+
+  final _trace = ListQueue<TraceEntry>();
+  final _sources = <WeakReference<Object>>[];
+  int _cleanupLength = 64;
+
+  /// The shape of [value], which is safe to send in an error report.
+  static String shapeOf(Object source, Object? value) => switch (value) {
+    null => 'absent',
+    final bool flag => '$flag',
+    final Enum item => item.name,
+    FactFailure() => 'failed',
+    _ => 'present',
+  };
+
+  /// Starts to observe this isolate, in place of any other observer.
+  void install() => Observer.current = this;
+
+  /// Stops to observe. The recorded data stays available.
+  void uninstall() {
+    if (identical(Observer.current, this)) Observer.current = null;
+  }
+
+  /// The recent changes and events, oldest first.
+  List<TraceEntry> get trace => [..._trace];
+
+  /// Forgets [trace], for example when another user signs in.
+  void clearTrace() => _trace.clear();
+
+  /// The facts and events that have not been collected yet, oldest first.
+  Iterable<Object> get sources =>
+      _sources.map((reference) => reference.target).nonNulls;
+
+  /// The facts among [sources].
+  Iterable<Fact<Object?>> get facts => sources.whereType<Fact<Object?>>();
+
+  /// The rules that have read [fact].
+  Iterable<Fact<Object?>> dependentsOf(Fact<Object?> fact) =>
+      facts.where((rule) => rule.inputs.any((input) => identical(input, fact)));
+
+  /// Traces the value of [fact] back to the facts that are written directly.
+  ///
+  /// Computes [fact] if necessary. Needs no installation.
+  Explanation explain(Fact<Object?> fact) => _explain(fact, Set.identity());
+
+  // The path holds only the ancestors: a shared input is explained under each
+  // of its readers.
+  Explanation _explain(Fact<Object?> fact, Set<Object> path) {
+    final outcome = fact.outcome;
+    final isCycle = !path.add(fact);
+    final causes = [
+      if (!isCycle)
+        for (final input in fact.inputs) _explain(input, path),
+    ];
+    if (!isCycle) path.remove(fact);
+    return Explanation(
+      _labelOf(fact),
+      value: _describe(fact, outcome),
+      reason: switch (outcome) {
+        _ when isCycle => 'cycle',
+        FactFailure(error: MissingFactException(:final label)) =>
+          'missing: ${label ?? 'an input'}',
+        _ when fact is MutableFact => 'source',
+        _ => 'derived',
+      },
+      causes: causes,
+    );
+  }
+
+  /// Describes the last known state and [trace] without user data.
+  ///
+  /// Ignores [describe], shows only labels that cannot contain parameters and
+  /// computes nothing.
+  String report() {
+    final facts = this.facts.toList();
+    final out = StringBuffer()
+      ..writeln('Evidence @ ${_format(DateTime.now())}')
+      ..writeln('Facts (${facts.length}); cached = last observed, not live');
+    for (final fact in facts) {
+      if (out.length >= _maxReportLength) {
+        out.writeln('[facts truncated]');
+        break;
+      }
+      final state = fact.isComputed
+          ? shapeOf(fact, fact.lastOutcome)
+          : 'uncomputed';
+      final suffix = fact.isCurrent ? '' : ' [cached]';
+      out.writeln('${_safeLabelOf(fact)} = $state$suffix');
+    }
+    out.writeln('Recent changes (${_trace.length}, oldest first, UTC)');
+    for (final entry in _trace) {
+      out.writeln('${_format(entry.at)} ${entry._safeLabel}: ${entry._shape}');
+    }
+    return out.toString();
+  }
+
+  @override
+  void created(Object source) {
+    if (_sources.length >= _cleanupLength) {
+      _sources.removeWhere((reference) => reference.target == null);
+      _cleanupLength = max(64, _sources.length * 2);
+    }
+    _sources.add(WeakReference(source));
+  }
+
+  @override
+  void changed(Object fact, Object? before, Object? after) => _add(
+    fact,
+    TraceKind.changed,
+    (describe) => '${describe(fact, before)} -> ${describe(fact, after)}',
+  );
+
+  @override
+  void emitted(Object event, Object? payload) =>
+      _add(event, TraceKind.emitted, (describe) => describe(event, payload));
+
+  void _add(
+    Object source,
+    TraceKind kind,
+    String Function(String Function(Object source, Object? value)) detail,
+  ) {
+    if (capacity == 0) return;
+    final entry = TraceEntry._(
+      DateTime.now(),
+      kind,
+      label: _labelOf(source),
+      detail: detail(_describe),
+      safeLabel: _safeLabelOf(source),
+      shape: detail(shapeOf),
+    );
+    if (_trace.length >= capacity) _trace.removeFirst();
+    _trace.add(entry);
+  }
+
+  // A broken `toString` must not break the write that is being observed.
+  String _describe(Object source, Object? value) {
+    try {
+      return describe(source, value);
+    } on Object {
+      return '<unavailable>';
+    }
+  }
+
+  static String _labelOf(Object source) => switch (source) {
+    Fact(:final label?) || Event(:final label?) => label,
+    Event() => 'event',
+    _ => 'fact',
+  };
+
+  static String _safeLabelOf(Object source) {
+    final label = _labelOf(source);
+    return label.length <= 120 && _identifier.hasMatch(label)
+        ? label
+        : '<private>';
+  }
+
+  static String _format(DateTime time) => time.toUtc().toIso8601String();
+}
+
+/// What a [TraceEntry] records.
+enum TraceKind {
+  /// A fact has got another value, or its rule has failed.
+  changed,
+
+  /// An event was emitted.
+  emitted,
+}
+
+/// One change or event.
+final class TraceEntry {
+  TraceEntry._(
+    this.at,
+    this.kind, {
+    required this.label,
+    required this.detail,
+    required String safeLabel,
+    required String shape,
+  }) : _safeLabel = safeLabel,
+       _shape = shape;
+
+  /// When it happened.
+  final DateTime at;
+
+  /// What happened.
+  final TraceKind kind;
+
+  /// The label of the fact or the event.
+  final String label;
+
+  /// Both values or the payload, as [Inspector.describe] shows them.
+  final String detail;
+
+  final String _safeLabel;
+  final String _shape;
+
+  @override
+  String toString() => '$label: $detail';
+}
+
+/// Why a fact has its value: a tree that ends at the facts written directly.
+final class Explanation {
+  /// Creates one node of the tree.
+  const Explanation(
+    this.label, {
+    required this.value,
+    required this.reason,
+    this.causes = const [],
+  });
+
+  /// The label of the fact.
+  final String label;
+
+  /// The value, as [Inspector.describe] shows it.
+  final String value;
+
+  /// Where the value comes from: `source`, `derived`, `cycle` or the missing
+  /// input.
+  final String reason;
+
+  /// The inputs that led to the value.
+  final List<Explanation> causes;
+
+  @override
+  String toString() {
+    final out = StringBuffer();
+    _write(out, '');
+    return out.toString();
+  }
+
+  void _write(StringBuffer out, String indent) {
+    out.writeln('$indent$label = $value ($reason)');
+    for (final cause in causes) {
+      cause._write(out, '$indent  ');
+    }
+  }
+}
