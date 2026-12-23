@@ -1,0 +1,23 @@
+name: evidence_flutter_inspector
+description: Pick any widget of a running app and see the facts behind it.
+version: 0.1.0
+publish_to: none
+
+environment:
+  sdk: ^3.14.0
+  flutter: ">=3.50.0"
+
+dependencies:
+  evidence:
+    path: ../..
+  flutter:
+    sdk: flutter
+  material_ui: ^1.4.0
+
+dev_dependencies:
+  arxdeus_lints: ^1.0.0
+  flutter_test:
+    sdk: flutter
+
+flutter:
+  uses-material-design: true

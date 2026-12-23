@@ -1,0 +1,60 @@
+# evidence_flutter_inspector
+
+An inspector inside the app: tap any widget and see the facts of
+[evidence](../..) behind it.
+
+- **Facts** that the widget, the widgets inside it and the ones above it listen
+  to, with the reason for each value.
+- **Inputs and readers** of each fact. Tap them to follow the graph.
+- **History**: the last changes of a fact.
+- **Other sources**: listenables, animations and streams from outside the graph.
+- **Layers**: the way from the tapped widget up to the page.
+- **Report**: all of this as text for a bug report.
+
+For the whole graph, scopes and events see
+[evidence_devtools](../evidence_devtools).
+
+## Use
+
+```dart
+final inspector = Inspector(describe: (_, value) => '$value');
+
+void main() {
+  inspector.install();
+  runApp(
+    MaterialApp(
+      builder: (context, child) =>
+          EvidenceInspector(inspector: inspector, child: child!),
+      home: const HomeScreen(),
+    ),
+  );
+}
+```
+
+A round button at the right edge starts the inspection. To start it from
+elsewhere, pass a `controller` and `showsButton: false`.
+
+The inspector exists only in debug builds, unless `isEnabled` says otherwise.
+Values stay hidden, also in reports, unless `Inspector.describe` reveals them.
+Hide personal data there.
+
+## What it finds
+
+- `ValueListenableBuilder`, `ListenableBuilder` and other `AnimatedWidget`s.
+- `InheritedNotifier`.
+- `StreamBuilder`. It recognizes `Fact.stream` if the inspector was installed
+  before the fact was created.
+- Facts that a widget or its state lists in `debugFillProperties`. Use this for
+  widgets that call `addListener` themselves.
+
+## Limits
+
+- The history and the readers are known only for facts created after
+  `Inspector.install`.
+- The trace knows facts by label: facts with the same label share a history, and
+  facts without one have none.
+- An inspected rule is computed if nobody observes it.
+- Without debug information the names of widgets, their inherited widgets and
+  the difference between the widgets of the app and of Flutter are lost.
+- The package reads the graph through `lib/src` of evidence. Both must come from
+  the same commit.
