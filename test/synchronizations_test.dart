@@ -370,6 +370,14 @@ void main() {
       expect(source.hasListeners, isFalse);
     });
 
+    test('survives a condition that ends the scope', () async {
+      final source = Fact(1);
+      bool endScope(int _) => (scope..dispose()).isDisposed;
+      final wait = scope.waitUntil(source, endScope);
+      expect((await wait, source.hasListeners), (false, false));
+      expect(errors, isEmpty);
+    });
+
     test('fails when the condition throws', () async {
       final wait = scope.waitUntil(
         Fact(1),
