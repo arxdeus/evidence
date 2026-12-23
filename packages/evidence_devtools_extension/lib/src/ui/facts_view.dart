@@ -3,6 +3,7 @@ import 'package:evidence_devtools_extension/src/heap/collector.dart';
 import 'package:evidence_devtools_extension/src/heap/snapshot.dart';
 import 'package:evidence_devtools_extension/src/inspector_controller.dart';
 import 'package:evidence_devtools_extension/src/ui/common.dart';
+import 'package:evidence_devtools_extension/src/ui/style.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// All facts and rules with their values.
@@ -17,7 +18,7 @@ class FactsView extends StatelessWidget {
   Widget build(BuildContext context) => Column(
     children: [
       Padding(
-        padding: const EdgeInsets.all(densePadding),
+        padding: const EdgeInsets.all(denseSpacing),
         child: Watch(inspector.filter, _buildFilters),
       ),
       const _Header(),
@@ -27,16 +28,18 @@ class FactsView extends StatelessWidget {
 
   Widget _buildFilters(BuildContext context, FactFilter filter) => Align(
     alignment: Alignment.centerLeft,
-    child: DevToolsToggleButtonGroup(
-      selectedStates: [
-        for (final candidate in FactFilter.values) candidate == filter,
-      ],
-      onPressed: (index) => inspector.filter.value = FactFilter.values[index],
+    child: Wrap(
+      spacing: denseRowSpacing,
+      runSpacing: denseRowSpacing,
       children: [
         for (final candidate in FactFilter.values)
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: denseSpacing),
-            child: Text(candidate.title),
+          _FilterChip(
+            candidate.title,
+            isSelected: candidate == filter,
+            color: candidate == FactFilter.failed
+                ? Theme.of(context).colorScheme.error
+                : Theme.of(context).colorScheme.primary,
+            onTap: () => inspector.filter.value = candidate,
           ),
       ],
     ),
@@ -47,13 +50,53 @@ class FactsView extends StatelessWidget {
     return Watch(
       inspector.selection,
       (context, selection) => ListView.builder(
-        itemExtent: defaultRowHeight,
+        itemExtent: rowHeight,
         itemCount: facts.length,
         itemBuilder: (context, index) => _FactRow(
           facts[index],
-          index: index,
+          key: ValueKey(facts[index].id),
           isSelected: selection?.id == facts[index].id,
           onTap: () => inspector.select(Collector.facts, facts[index].id),
+        ),
+      ),
+    );
+  }
+}
+
+class _FilterChip extends StatelessWidget {
+  const _FilterChip(
+    this.title, {
+    required this.isSelected,
+    required this.color,
+    required this.onTap,
+  });
+
+  final String title;
+  final bool isSelected;
+  final Color color;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Material(
+      color: isSelected ? color.withValues(alpha: 0.18) : Colors.transparent,
+      shape: StadiumBorder(
+        side: BorderSide(
+          color: isSelected
+              ? color.withValues(alpha: 0.6)
+              : theme.colorScheme.hairline,
+        ),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+          child: Text(
+            title,
+            style: theme.regularTextStyleWithColor(isSelected ? color : null),
+          ),
         ),
       ),
     );
@@ -64,65 +107,99 @@ class _Header extends StatelessWidget {
   const _Header();
 
   @override
-  Widget build(BuildContext context) {
-    final style = Theme.of(context).subtleTextStyle;
-    return SelectableRow(
-      isSelected: false,
-      onTap: null,
+  Widget build(BuildContext context) => Container(
+    height: rowHeight - 4,
+    padding: const EdgeInsets.symmetric(horizontal: defaultSpacing + 3),
+    decoration: BoxDecoration(
+      border: Border(
+        bottom: BorderSide(color: Theme.of(context).colorScheme.hairline),
+      ),
+    ),
+    child: const Row(
+      spacing: denseSpacing,
       children: [
-        const SizedBox(width: defaultIconSize),
-        TextCell('Name', flex: 3, style: style),
-        TextCell('Value', flex: 4, style: style),
-        TextCell('Type', flex: 2, style: style),
-        TextCell('Observed by', style: style),
+        SizedBox(width: 20),
+        Expanded(flex: 3, child: Caption('Name')),
+        Expanded(flex: 4, child: Caption('Value')),
+        Expanded(flex: 2, child: Caption('Type')),
+        SizedBox(width: _readersWidth, child: Caption('Observed by')),
       ],
-    );
-  }
+    ),
+  );
 }
+
+const _readersWidth = 90.0;
 
 class _FactRow extends StatelessWidget {
   const _FactRow(
     this.fact, {
-    required this.index,
     required this.isSelected,
     required this.onTap,
+    super.key,
   });
 
   final FactInfo fact;
-  final int index;
   final bool isSelected;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return SelectableRow(
-      index: index,
-      isSelected: isSelected,
-      onTap: onTap,
+    final color = theme.colorScheme.ofFact(fact);
+    return Flash(
+      trigger: fact.value,
+      color: color,
+      child: SelectableRow(
+        isSelected: isSelected,
+        onTap: onTap,
+        accent: color,
+        children: [
+          FactBadge(fact),
+          TextCell(
+            fact.name,
+            flex: 3,
+            style: theme.regularTextStyle.copyWith(fontWeight: FontWeight.w500),
+          ),
+          Expanded(flex: 4, child: ValueText(fact)),
+          TextCell(fact.type, flex: 2, style: theme.subtleFixedFontStyle),
+          SizedBox(width: _readersWidth, child: _Readers(fact)),
+        ],
+      ),
+    );
+  }
+}
+
+/// How many listeners and rules observe a fact.
+class _Readers extends StatelessWidget {
+  const _Readers(this.fact);
+
+  final FactInfo fact;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return Row(
+      spacing: densePadding,
       children: [
-        FactIcon(fact),
-        TextCell(fact.name, flex: 3),
-        TextCell(
-          fact.valueNote,
-          flex: 4,
-          style: switch (fact) {
-            FactInfo(hasFailed: true) => theme.errorTextStyle,
-            FactInfo(isLive: false) => theme.subtleFixedFontStyle,
-            _ => theme.fixedFontStyle,
-          },
-        ),
-        TextCell(fact.type, flex: 2, style: theme.subtleTextStyle),
-        TextCell(_describeReaders(fact), style: theme.subtleTextStyle),
+        if (fact.listenerCount > 0)
+          DevToolsTooltip(
+            message: 'Listeners: ${fact.listenerCount}',
+            child: Pill(
+              '${fact.listenerCount}',
+              color: colors.live,
+              icon: Icons.hearing,
+            ),
+          ),
+        if (fact.readers.isNotEmpty)
+          DevToolsTooltip(
+            message: 'Read by rules: ${fact.readers.length}',
+            child: Pill(
+              '${fact.readers.length}',
+              color: ObjectKind.rule.colorIn(colors),
+              icon: ObjectKind.rule.icon,
+            ),
+          ),
       ],
     );
   }
-
-  static String _describeReaders(FactInfo fact) => [
-    if (fact.listenerCount > 0) _count(fact.listenerCount, 'listener'),
-    if (fact.readers.isNotEmpty) _count(fact.readers.length, 'rule'),
-  ].join(', ');
-
-  static String _count(int count, String noun) =>
-      count == 1 ? '1 $noun' : '$count ${noun}s';
 }

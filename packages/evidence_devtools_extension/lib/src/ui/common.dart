@@ -1,6 +1,7 @@
 import 'package:devtools_app_shared/ui.dart';
 import 'package:evidence_devtools_extension/src/heap/snapshot.dart';
 import 'package:evidence_devtools_extension/src/inspector_controller.dart';
+import 'package:evidence_devtools_extension/src/ui/style.dart';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -25,40 +26,154 @@ class Watch<T> extends StatelessWidget {
 /// A sentence in the middle of an empty pane.
 class Hint extends StatelessWidget {
   /// Creates a hint.
-  const Hint(this.text, {super.key});
+  const Hint(this.text, {this.icon = Icons.search_off, super.key});
 
   /// The sentence.
   final String text;
 
+  /// The picture above it.
+  final IconData icon;
+
   @override
-  Widget build(BuildContext context) => Center(
-    child: Padding(
-      padding: const EdgeInsets.all(largeSpacing),
-      child: SelectableText(
-        text,
-        textAlign: TextAlign.center,
-        style: Theme.of(context).subtleTextStyle,
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final color = theme.colorScheme.primary;
+    return Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(largeSpacing),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          spacing: defaultSpacing,
+          children: [
+            Container(
+              padding: const EdgeInsets.all(defaultSpacing),
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                gradient: RadialGradient(
+                  colors: [
+                    color.withValues(alpha: 0.25),
+                    color.withValues(alpha: 0.04),
+                  ],
+                ),
+              ),
+              child: Icon(icon, size: 28, color: color),
+            ),
+            SelectableText(
+              text,
+              textAlign: TextAlign.center,
+              style: theme.subtleTextStyle.copyWith(height: 1.5),
+            ),
+          ],
+        ),
       ),
+    );
+  }
+}
+
+/// A raised area with round corners.
+class Panel extends StatelessWidget {
+  /// Creates a panel around [child].
+  const Panel({required this.child, super.key});
+
+  /// The content, clipped at the corners.
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return Container(
+      clipBehavior: Clip.antiAlias,
+      decoration: BoxDecoration(
+        color: colors.panel,
+        borderRadius: panelRadius,
+        border: Border.all(color: colors.hairline),
+      ),
+      child: child,
+    );
+  }
+}
+
+/// A short text on a tinted background.
+class Pill extends StatelessWidget {
+  /// Creates a pill.
+  const Pill(this.text, {required this.color, this.icon, super.key});
+
+  /// The text.
+  final String text;
+
+  /// The color of the text. The background is a tint of it.
+  final Color color;
+
+  /// The picture before the text.
+  final IconData? icon;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+    decoration: BoxDecoration(
+      color: color.withValues(alpha: 0.14),
+      borderRadius: BorderRadius.circular(20),
+    ),
+    child: Row(
+      mainAxisSize: MainAxisSize.min,
+      spacing: densePadding,
+      children: [
+        if (icon case final icon?) Icon(icon, size: 11, color: color),
+        Flexible(
+          child: Text(
+            text,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: Theme.of(context).regularTextStyle.copyWith(
+              color: color,
+              fontSize: 11,
+              fontWeight: FontWeight.w500,
+            ),
+          ),
+        ),
+      ],
     ),
   );
 }
 
-/// The background of a selected object. Subtle text stays readable on it, unlike
-/// on the color that DevTools uses for its own rows.
-Color selectedColor(ColorScheme colors) => Color.alphaBlend(
-  colors.primary.withValues(alpha: 0.2),
-  colors.surface,
-);
+/// The picture of an object on a tinted square.
+class KindBadge extends StatelessWidget {
+  /// Creates a badge.
+  const KindBadge(this.icon, {required this.color, this.size = 20, super.key});
+
+  /// The picture.
+  final IconData icon;
+
+  /// The color of the picture. The background is a tint of it.
+  final Color color;
+
+  /// The width and the height.
+  final double size;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    width: size,
+    height: size,
+    decoration: BoxDecoration(
+      color: color.withValues(alpha: 0.18),
+      borderRadius: BorderRadius.circular(size * 0.3),
+    ),
+    child: Icon(icon, size: size * 0.65, color: color),
+  );
+}
 
 /// Tells facts, live rules, idle rules and failed rules apart.
-class FactIcon extends StatelessWidget {
-  /// Creates an icon for [fact].
-  const FactIcon(this.fact, {super.key});
+class FactBadge extends StatelessWidget {
+  /// Creates a badge for [fact].
+  const FactBadge(this.fact, {this.size = 20, super.key});
 
   /// The described fact.
   final FactInfo fact;
 
-  /// What the icon means.
+  /// The width and the height.
+  final double size;
+
+  /// What the badge means.
   static String describe(FactInfo fact) => switch (fact.state) {
     null => 'Fact, written by the app',
     _ when fact.hasFailed => 'Rule, failed',
@@ -68,31 +183,119 @@ class FactIcon extends StatelessWidget {
   };
 
   @override
+  Widget build(BuildContext context) => DevToolsTooltip(
+    message: describe(fact),
+    child: KindBadge(
+      fact.hasFailed ? Icons.priority_high : ObjectKind.ofFact(fact).icon,
+      color: Theme.of(context).colorScheme.ofFact(fact),
+      size: size,
+    ),
+  );
+}
+
+/// The value of a fact in the color of its type.
+class ValueText extends StatelessWidget {
+  /// Creates the text.
+  const ValueText(this.fact, {this.fontSize, this.maxLines = 1, super.key});
+
+  /// The fact.
+  final FactInfo fact;
+
+  /// The size, if not the regular one.
+  final double? fontSize;
+
+  /// How many lines to show before the text is cut.
+  final int maxLines;
+
+  @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    return DevToolsTooltip(
-      message: describe(fact),
-      child: Icon(
-        switch (fact) {
-          FactInfo(hasFailed: true) => Icons.error_outline,
-          FactInfo(isDerived: true) => Icons.functions,
-          _ => Icons.edit_outlined,
-        },
-        size: defaultIconSize,
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    return Text(
+      fact.valueNote,
+      maxLines: maxLines,
+      overflow: TextOverflow.ellipsis,
+      style: theme.fixedFontStyle.copyWith(
+        fontSize: fontSize,
         color: switch (fact) {
           FactInfo(hasFailed: true) => colors.error,
-          FactInfo(isLive: true) => colors.primary,
-          _ => colors.subtleTextColor,
+          FactInfo(isLive: false) => colors.subtleTextColor,
+          _ => colors.ofValue(fact.value),
         },
       ),
     );
   }
 }
 
-/// The name of an object. Leads to its details.
-class NameLink extends StatelessWidget {
+/// Lights up for a moment when [trigger] changes.
+class Flash extends StatefulWidget {
+  /// Creates a widget that lights up over [child].
+  const Flash({
+    required this.trigger,
+    required this.color,
+    required this.child,
+    this.borderRadius = smallRadius,
+    super.key,
+  });
+
+  /// The watched value.
+  final Object? trigger;
+
+  /// The color of the light.
+  final Color color;
+
+  /// The corners of the light.
+  final BorderRadius borderRadius;
+
+  /// What to light up.
+  final Widget child;
+
+  @override
+  State<Flash> createState() => _FlashState();
+}
+
+class _FlashState extends State<Flash> with SingleTickerProviderStateMixin {
+  late final _controller = AnimationController(
+    vsync: this,
+    duration: flashDuration,
+    value: 1,
+  );
+
+  @override
+  void didUpdateWidget(Flash old) {
+    super.didUpdateWidget(old);
+    if (widget.trigger == old.trigger) return;
+    if (MediaQuery.disableAnimationsOf(context)) return;
+    _controller.forward(from: 0).ignore();
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AnimatedBuilder(
+    animation: _controller,
+    builder: (context, child) => DecoratedBox(
+      position: DecorationPosition.foreground,
+      decoration: BoxDecoration(
+        color: widget.color.withValues(
+          alpha: 0.3 * (1 - Curves.easeOut.transform(_controller.value)),
+        ),
+        borderRadius: widget.borderRadius,
+      ),
+      child: child,
+    ),
+    child: widget.child,
+  );
+}
+
+/// The name of an object in the color of its kind. Leads to its details.
+class ObjectChip extends StatelessWidget {
   /// Creates a link to the object [id].
-  const NameLink(this.inspector, this.id, {this.fallback = '?', super.key});
+  const ObjectChip(this.inspector, this.id, {this.fallback = '?', super.key});
 
   /// The state of the tab.
   final InspectorController inspector;
@@ -105,21 +308,20 @@ class NameLink extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final name = inspector.snapshot.value?.nameOf(id);
-    if (name == null) {
-      return Text(
-        fallback,
-        style: theme.subtleTextStyle,
-        overflow: TextOverflow.ellipsis,
-      );
-    }
-    return InkWell(
-      onTap: () => inspector.selectAny(id),
-      child: Text(
-        name,
-        style: theme.linkTextStyle,
-        overflow: TextOverflow.ellipsis,
+    final colors = Theme.of(context).colorScheme;
+    final snapshot = inspector.snapshot.value;
+    final kind = ObjectKind.of(snapshot, id);
+    if (kind == null) return Pill(fallback, color: colors.subtleTextColor);
+    return Material(
+      type: MaterialType.transparency,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(20),
+        onTap: () => inspector.selectAny(id),
+        child: Pill(
+          snapshot!.nameOf(id)!,
+          color: kind.colorIn(colors),
+          icon: kind.icon,
+        ),
       ),
     );
   }
@@ -131,9 +333,8 @@ class SelectableRow extends StatelessWidget {
   const SelectableRow({
     required this.isSelected,
     required this.onTap,
+    required this.accent,
     required this.children,
-    this.index = 0,
-    this.indent = 0,
     super.key,
   });
 
@@ -141,39 +342,40 @@ class SelectableRow extends StatelessWidget {
   final bool isSelected;
 
   /// Selects the object.
-  final VoidCallback? onTap;
+  final VoidCallback onTap;
+
+  /// The color of a selected line.
+  final Color accent;
 
   /// The cells.
   final List<Widget> children;
 
-  /// The position, for alternating colors.
-  final int index;
-
-  /// The depth in a tree.
-  final int indent;
-
   @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    return Material(
-      color: switch (index) {
-        _ when isSelected => selectedColor(colors),
-        int(isEven: true) => colors.alternatingBackgroundColor1,
-        _ => colors.alternatingBackgroundColor2,
-      },
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.symmetric(horizontal: densePadding, vertical: 1),
+    child: Material(
+      clipBehavior: Clip.antiAlias,
+      borderRadius: smallRadius,
+      color: isSelected ? accent.withValues(alpha: 0.16) : Colors.transparent,
       child: InkWell(
         onTap: onTap,
+        hoverColor: accent.withValues(alpha: 0.08),
         child: Container(
-          height: defaultRowHeight,
-          padding: EdgeInsets.only(
-            left: denseSpacing + indent * largeSpacing,
-            right: denseSpacing,
+          height: rowHeight - 2,
+          padding: const EdgeInsets.symmetric(horizontal: denseSpacing),
+          decoration: BoxDecoration(
+            border: Border(
+              left: BorderSide(
+                width: 3,
+                color: isSelected ? accent : Colors.transparent,
+              ),
+            ),
           ),
           child: Row(spacing: denseSpacing, children: children),
         ),
       ),
-    );
-  }
+    ),
+  );
 }
 
 /// A cell that takes a share of the free width.
@@ -198,6 +400,27 @@ class TextCell extends StatelessWidget {
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
       style: style ?? Theme.of(context).regularTextStyle,
+    ),
+  );
+}
+
+/// A small title above a list or a section.
+class Caption extends StatelessWidget {
+  /// Creates a title.
+  const Caption(this.text, {super.key});
+
+  /// The title.
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => Text(
+    text,
+    maxLines: 1,
+    overflow: TextOverflow.ellipsis,
+    style: Theme.of(context).subtleTextStyle.copyWith(
+      fontSize: 11,
+      fontWeight: FontWeight.w600,
+      letterSpacing: 0.3,
     ),
   );
 }
