@@ -67,9 +67,7 @@ mixin class Scope implements Disposable {
     _place?.leave();
     _place = null;
     for (var link = _newest; link != null; link = _newest) {
-      link
-        ..leave()
-        .._endGuarded();
+      link._close();
     }
   }
 }
@@ -91,7 +89,7 @@ abstract base class Link {
 
   /// Becomes the newest item of [scope], or ends at once if that has ended.
   void join(Scope scope) {
-    if (scope._isDisposed) return _endGuarded();
+    if (scope._isDisposed) return _close();
     _scope = scope;
     _older = scope._newest?.._newer = this;
     scope._newest = this;
@@ -110,7 +108,8 @@ abstract base class Link {
     _scope = _newer = _older = null;
   }
 
-  void _endGuarded() {
+  void _close() {
+    leave();
     try {
       end();
     } on Object catch (error, stack) {

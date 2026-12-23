@@ -57,9 +57,8 @@ abstract base class _Merge<E, R> {
   /// Runs [event], or reports the error and returns null if that throws.
   StreamSubscription<R>? _start(E event) {
     try {
-      return _process(
-        event,
-      ).listen(_controller.add, onError: _controller.addError);
+      final results = _process(event);
+      return results.listen(_controller.add, onError: _controller.addError);
     } on Object catch (error, stackTrace) {
       _controller.addError(error, stackTrace);
       return null;

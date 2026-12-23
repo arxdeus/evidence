@@ -61,14 +61,7 @@ final class _TaskQueue {
     if (force) {
       _abortTasks();
     } else if (_queued.isNotEmpty || _running.isNotEmpty) {
-      try {
-        await Future.wait([
-          for (final task in _queued) task.result,
-          for (final task in _running) task.result,
-        ]);
-      } on Object {
-        // Each error has already been delivered to its run caller.
-      }
+      await _tasksSettled();
       // A forced disposal may have stopped the queue in the meantime.
       if (!_isActive) return;
     }
@@ -76,6 +69,18 @@ final class _TaskQueue {
     _isActive = false;
     _notifyChange();
     await _subscription.cancel();
+  }
+
+  /// Completes when all accepted tasks have their results.
+  Future<void> _tasksSettled() async {
+    final results = [
+      for (final task in _queued.followedBy(_running)) task.result,
+    ];
+    try {
+      await Future.wait(results);
+    } on Object {
+      // Each error has already been delivered to its run caller.
+    }
   }
 
   Stream<Object?> _process(Object? event) {
@@ -224,15 +229,16 @@ final class _QueuedTasksSubscription with BaseSubscription<Object?> {
 
   void _emitQueued() {
     while (!_isClosed && !isPaused) {
-      if (!_queue.isActive) {
-        _isClosed = true;
-        doneHandler?.call();
-        return;
-      }
+      if (!_queue.isActive) return _close();
       final task = _queue.takeNext();
       if (task == null) return _waitForChange();
       dataHandler?.call(task);
     }
+  }
+
+  void _close() {
+    _isClosed = true;
+    doneHandler?.call();
   }
 
   void _waitForChange() {
