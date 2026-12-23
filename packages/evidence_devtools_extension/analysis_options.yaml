@@ -1,0 +1,5 @@
+analyzer:
+  exclude:
+    - build/**
+    - web/**
+include: package:arxdeus_lints/analysis_options/recommended.yaml
