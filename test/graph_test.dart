@@ -1,23 +1,12 @@
-import 'dart:async';
-
 import 'package:evidence/evidence.dart';
-import 'package:evidence/inspector.dart';
-import 'package:meta/meta.dart';
-import 'package:test/test.dart';
+import 'package:evidence/inspector.dart' show FactGraph;
 
 import 'support.dart';
 
 void main() {
-  late Scope scope;
-  late List<Object> errors;
-  setUp(() {
-    errors = [];
-    scope = Scope(errorReporter: (error, _, {meta}) => errors.add(error));
-  });
-
   group('listeners', () {
     test('run in registration order over a fixed snapshot', () {
-      final source = scope.source(0);
+      final source = MutableFact(0);
       final calls = <String>[];
       void added() => calls.add('added');
       void second() => calls.add('second');
@@ -41,7 +30,7 @@ void main() {
     });
 
     test('may remove themselves while running', () {
-      final source = scope.source(0);
+      final source = MutableFact(0);
       final calls = <String>[];
       void head() {
         calls.add('head');
@@ -63,22 +52,9 @@ void main() {
       expect(source.hasListeners, isFalse);
     });
 
-    test('stop at once when a listener disposes the source', () {
-      final source = scope.source(0);
-      var calls = 0;
-      source
-        ..addListener(source.dispose)
-        ..addListener(() => calls++)
-        ..value = 1;
-
-      expect(calls, 0);
-      source.value = 2;
-      expect(source.value, 1);
-    });
-
     test('see derived values that are already up to date', () {
-      final source = scope.source(1);
-      final doubled = scope.derived(() => source.value * 2)..keepAlive();
+      final source = MutableFact(1);
+      final doubled = DerivedFact(() => source.value * 2).subscribed();
       final seen = <int>[];
       source
         ..addListener(() => seen.add(doubled.value))
@@ -88,8 +64,8 @@ void main() {
     });
 
     test('of a derived fact run only when its value changes', () {
-      final source = scope.source(1);
-      final isPositive = scope.derived(() => source.value > 0);
+      final source = MutableFact(1);
+      final isPositive = DerivedFact(() => source.value > 0);
       final seen = <bool>[];
       isPositive.addListener(() => seen.add(isPositive.value));
 
@@ -100,7 +76,7 @@ void main() {
     });
 
     test('that throw are reported and do not stop the others', () {
-      final source = scope.source(0);
+      final source = MutableFact(0);
       final seen = <int>[];
       source
         ..addListener(() => throw StateError('listener'))
@@ -114,16 +90,16 @@ void main() {
 
   group('custom equality', () {
     test('stops a change from spreading', () {
-      final source = scope.source(1);
-      final parity = scope.derived(
+      final source = MutableFact(1);
+      final parity = DerivedFact(
         () => [source.value.isEven],
         equality: (a, b) => a.single == b.single,
       );
       var evaluations = 0;
-      final text = scope.derived(() {
+      final text = DerivedFact(() {
         evaluations++;
         return '${parity.value.single}';
-      })..keepAlive();
+      }).subscribed();
 
       source.value = 3;
       expect(evaluations, 1);
@@ -133,8 +109,8 @@ void main() {
 
     test('can publish a write of the same object', () {
       final items = <int>[];
-      final source = scope.source(items, equality: (_, _) => false);
-      final length = scope.derived(() => source.value.length)..keepAlive();
+      final source = MutableFact(items, equality: (_, _) => false);
+      final length = DerivedFact(() => source.value.length).subscribed();
       var calls = 0;
       source.addListener(() => calls++);
 
@@ -146,24 +122,24 @@ void main() {
 
   group('batch', () {
     test('publishes only the final change', () {
-      final source = scope.source(0);
+      final source = MutableFact(0);
       final seen = <int>[];
       source.addListener(() => seen.add(source.value));
 
-      scope.batch(() {
+      batch(() {
         source.value = 1;
-        scope.batch(() => source.value = 2);
+        batch(() => source.value = 2);
         expect(seen, isEmpty, reason: 'inner batch must not flush');
       });
       expect(seen, [2]);
     });
 
     test('that restores the value publishes nothing', () {
-      final source = scope.source(0);
+      final source = MutableFact(0);
       var calls = 0;
       source.addListener(() => calls++);
 
-      scope.batch(() {
+      batch(() {
         source.value = 1;
         source.value = 0;
       });
@@ -171,12 +147,12 @@ void main() {
     });
 
     test('drops a change whose listeners were all removed', () {
-      final source = scope.source(0);
+      final source = MutableFact(0);
       var calls = 0;
       void before() => calls++;
       source.addListener(before);
 
-      scope.batch(() {
+      batch(() {
         source.value = 1;
         source
           ..removeListener(before)
@@ -187,29 +163,14 @@ void main() {
       expect(calls, 1);
     });
 
-    test('drops a pending change of a disposed source only', () {
-      final gone = scope.source(0);
-      final kept = scope.source(0);
-      final calls = <String>[];
-      gone.addListener(() => calls.add('gone'));
-      kept.addListener(() => calls.add('kept'));
-
-      scope.batch(() {
-        gone.value = 1;
-        kept.value = 1;
-        gone.dispose();
-      });
-      expect(calls, ['kept']);
-    });
-
     test('notifies a rule once for several changed inputs', () {
-      final a = scope.source(1);
-      final b = scope.source(2);
-      final sum = scope.derived(() => a.value + b.value);
+      final a = MutableFact(1);
+      final b = MutableFact(2);
+      final sum = DerivedFact(() => a.value + b.value);
       final seen = <int>[];
       sum.addListener(() => seen.add(sum.value));
 
-      scope.batch(() {
+      batch(() {
         a.value = 10;
         b.value = 20;
       });
@@ -217,12 +178,12 @@ void main() {
     });
 
     test('keeps and publishes writes made before an error', () {
-      final source = scope.source(0);
+      final source = MutableFact(0);
       final seen = <int>[];
       source.addListener(() => seen.add(source.value));
 
       expect(
-        () => scope.batch(() {
+        () => batch(() {
           source.value = 1;
           throw StateError('action');
         }),
@@ -234,13 +195,13 @@ void main() {
     });
 
     test('stays open after an inner batch throws', () {
-      final source = scope.source(0);
+      final source = MutableFact(0);
       final seen = <int>[];
       source.addListener(() => seen.add(source.value));
 
-      scope.batch(() {
+      batch(() {
         expect(
-          () => scope.batch(() {
+          () => batch(() {
             source.value = 1;
             throw StateError('inner');
           }),
@@ -253,13 +214,13 @@ void main() {
     });
 
     test('delivers other facts when one listener throws', () {
-      final bad = scope.source(0);
-      final good = scope.source(0);
+      final bad = MutableFact(0);
+      final good = MutableFact(0);
       var calls = 0;
       bad.addListener(() => throw StateError('listener'));
       good.addListener(() => calls++);
 
-      scope.batch(() {
+      batch(() {
         bad.value = 1;
         good.value = 1;
       });
@@ -267,11 +228,11 @@ void main() {
     });
 
     test('ends at the first await of an async action', () async {
-      final source = scope.source(0);
+      final source = MutableFact(0);
       final seen = <int>[];
       source.addListener(() => seen.add(source.value));
 
-      final done = scope.batch(() async {
+      final done = batch(() async {
         source.value = 1;
         source.value = 2;
         await null;
@@ -286,9 +247,9 @@ void main() {
 
   group('derived rules', () {
     test('are lazy, cached and detached without subscribers', () {
-      final source = scope.source(1);
+      final source = MutableFact(1);
       var evaluations = 0;
-      final next = scope.derived(() {
+      final next = DerivedFact(() {
         evaluations++;
         return source.value + 1;
       });
@@ -302,11 +263,11 @@ void main() {
     });
 
     test('evaluate a diamond once and never show a mixed state', () {
-      final source = scope.source(1);
-      final a = scope.derived(() => source.value + 1);
-      final b = scope.derived(() => source.value * 2);
+      final source = MutableFact(1);
+      final a = DerivedFact(() => source.value + 1);
+      final b = DerivedFact(() => source.value * 2);
       var evaluations = 0;
-      final sum = scope.derived(() {
+      final sum = DerivedFact(() {
         evaluations++;
         return a.value + b.value;
       });
@@ -319,7 +280,7 @@ void main() {
       expect(seen, [7]);
       expect(evaluations, 2);
 
-      scope.batch(() {
+      batch(() {
         source.value = 3;
         expect(sum.value, 10, reason: 'reads see pending writes');
         source.value = 4;
@@ -332,61 +293,47 @@ void main() {
       expect(source.hasListeners, isFalse);
     });
 
-    test('stay connected with keepAlive until disposed', () {
-      final source = scope.source(1);
+    test('are cached with their failure until an input changes', () {
+      final source = MutableFact(0);
       var evaluations = 0;
-      final next = scope.derived(() {
+      final rule = DerivedFact(() {
         evaluations++;
-        return source.value + 1;
+        return 10 ~/ source.value;
       });
-      next
-        ..keepAlive()
-        ..keepAlive();
-
-      source.value = 4;
-      expect(evaluations, 2);
-      next.dispose();
-      expect(source.hasListeners, isFalse);
-      source.value = 9;
-      expect((next.value, evaluations), (5, 2), reason: 'last cached value');
+      expect(() => rule.value, throwsUnsupportedError);
+      expect(() => rule.value, throwsUnsupportedError);
+      expect(evaluations, 1);
+      source.value = 5;
+      expect((rule.value, evaluations), (2, 2));
     });
 
     test('ignore untracked reads', () {
-      final tracked = scope.source(1);
-      final ignored = scope.source(10);
-      final sum = scope.derived(
+      final tracked = MutableFact(1);
+      final ignored = MutableFact(10);
+      final sum = DerivedFact(
         () => tracked.value + untracked(() => ignored.value),
-      )..keepAlive();
+      ).subscribed();
 
       ignored.value = 20;
       expect((sum.value, ignored.hasListeners), (11, false));
       tracked.value = 2;
       expect(sum.value, 22);
     });
-
-    test('keep the last value of a disposed input', () {
-      final source = scope.source(1);
-      final next = scope.derived(() => source.value + 1)..keepAlive();
-      source
-        ..dispose()
-        ..value = 5;
-      expect(next.value, 2);
-    });
   });
 
   group('dynamic dependencies', () {
     test('follow the inputs read by the last evaluation', () {
-      final count = scope.source(0);
-      final inputs = List.generate(5, (i) => scope.source(1 << i));
-      final total = scope.derived(() {
+      final count = MutableFact(0);
+      final inputs = List.generate(5, (i) => MutableFact(1 << i));
+      final total = DerivedFact(() {
         var sum = 0;
         for (var i = 0; i < count.value; i++) {
           sum += inputs[i].value;
           inputs[i].value; // A repeated read must not add an edge.
         }
         return sum;
-      })..keepAlive();
-      final other = scope.derived(() => inputs.first.value)..keepAlive();
+      }).subscribed();
+      final other = DerivedFact(() => inputs.first.value).subscribed();
 
       for (final n in [1, 5, 2, 1, 0, 3]) {
         count.value = n;
@@ -398,22 +345,22 @@ void main() {
         );
       }
 
-      other.dispose();
+      other.unsubscribe();
       inputs[2].value = 100;
       expect(total.value, 103);
-      total.dispose();
+      total.unsubscribe();
       expect(inputs.any((input) => input.hasListeners), isFalse);
     });
 
     test('do not evaluate for a branch that is no longer read', () {
-      final useA = scope.source(true);
-      final a = scope.source('a');
-      final b = scope.source('b');
+      final useA = MutableFact(true);
+      final a = MutableFact('a');
+      final b = MutableFact('b');
       var evaluations = 0;
-      final chosen = scope.derived(() {
+      final chosen = DerivedFact(() {
         evaluations++;
         return useA.value ? a.value : b.value;
-      })..keepAlive();
+      }).subscribed();
 
       b.value = 'b2';
       expect(evaluations, 1);
@@ -423,9 +370,9 @@ void main() {
     });
 
     test('survive reading another rule for the first time in a listener', () {
-      final source = scope.source(1);
-      final other = scope.source(10);
-      final late = scope.derived(() => source.value + other.value);
+      final source = MutableFact(1);
+      final other = MutableFact(10);
+      final late = DerivedFact(() => source.value + other.value);
       final seen = <int>[];
       source
         ..addListener(() => seen.add(late.value))
@@ -438,107 +385,49 @@ void main() {
     });
   });
 
-  group('external inputs', () {
-    test('are tracked by identity and polled while detached', () {
-      final a = _AlwaysEqual(1);
-      final b = _AlwaysEqual(2);
-      final (first, second) = (scope.watch(a), scope.watch(b));
-      final sum = scope.derived(() => first.value + second.value);
-
-      expect(sum.value, 3);
-      b.source.value = 7;
-      expect(sum.value, 8);
-      expect(a.source.listeners, isEmpty);
-    });
-
-    test('are subscribed only while a live rule reads them', () {
-      final a = _AlwaysEqual(1);
-      final b = _AlwaysEqual(2);
-      final useB = scope.source(false);
-      final (first, second) = (scope.watch(a), scope.watch(b));
-      final sum = scope.derived(
-        () => first.value + (useB.value ? second.value : 0),
-      )..keepAlive();
-      expect((a.source.listeners.length, b.source.listeners.length), (1, 0));
-
-      useB.value = true;
-      b.source.value = 5;
-      expect(sum.value, 6);
-      useB.value = false;
-      expect((a.source.listeners.length, b.source.listeners.length), (1, 0));
-      sum.dispose();
-      expect(a.source.listeners, isEmpty);
-    });
-
-    test('notify only when the value changes', () {
-      final input = ExternalValue(1);
-      final fact = scope.watch(input);
-      final seen = <int>[];
-      fact.addListener(() => seen.add(fact.value));
-      input
-        ..value = 1
-        ..value = 2;
-      expect(seen, [2]);
-      fact.dispose();
-      expect(input.listeners, isEmpty);
-      expect(fact.value, 2);
-    });
-
-    test('can be facts of another tree', () {
-      final other = Scope();
-      final remote = other.source(1);
-      final local = scope.watch(remote);
-      final next = scope.derived(() => local.value + 1)..keepAlive();
-      remote.value = 5;
-      expect(next.value, 6);
-      scope.dispose();
-      expect(remote.hasListeners, isFalse);
-    });
-
-    test('from the same tree need no adapter', () {
-      final own = scope.source(1);
-      expect(scope.child().watch(own), same(own));
-    });
-  });
-
   group('errors', () {
     test('a direct or indirect cycle is reported', () {
       late DerivedFact<int> self;
-      self = scope.derived(() => self.value);
+      self = DerivedFact(() => self.value);
       expect(() => self.value, throwsA(isA<CyclicDerivationError>()));
 
       late DerivedFact<int> a;
-      final b = scope.derived(() => a.value);
-      a = scope.derived(() => b.value);
+      final b = DerivedFact(() => a.value);
+      a = DerivedFact(() => b.value);
       expect(() => a.value, throwsA(isA<CyclicDerivationError>()));
     });
 
+    test('members of a cycle recover together', () {
+      for (final isSubscribed in [false, true]) {
+        final isCyclic = MutableFact(true);
+        late final DerivedFact<int> b;
+        final a = DerivedFact(() => isCyclic.value ? b.value : 1);
+        b = DerivedFact(() => a.value + 1);
+        if (isSubscribed) b.subscribed();
+
+        expect(() => a.value, throwsA(isA<CyclicDerivationError>()));
+        expect(() => b.value, throwsA(isA<CyclicDerivationError>()));
+        MutableFact(0).value = 1; // An unrelated write starts a new epoch.
+        expect(() => b.value, throwsA(isA<CyclicDerivationError>()));
+
+        isCyclic.value = false;
+        expect((a.value, b.value), (1, 2));
+        b.unsubscribe();
+        expect(isCyclic.hasListeners, isFalse);
+      }
+    });
+
     test('a rule may not write facts', () {
-      final source = scope.source(0);
-      final invalid = scope.derived(() => ++source.value);
+      final source = MutableFact(0);
+      final invalid = DerivedFact(() => ++source.value);
       expect(() => invalid.value, throwsStateError);
       expect(source.value, 0);
     });
 
-    test('a rule may not read another tree', () {
-      final foreign = Scope().source(0);
-      final invalid = scope.derived(() => foreign.value);
-      expect(() => invalid.value, throwsStateError);
-    });
-
-    test('a detached rule retries after a failure', () {
-      var fails = true;
-      final rule = scope.derived(() => fails ? throw StateError('no') : 42);
-      expect(() => rule.value, throwsStateError);
-      expect(() => rule.value, throwsStateError);
-      fails = false;
-      expect(rule.value, 42);
-    });
-
     test('a live rule reports its failure and then recovers', () {
-      final source = scope.source(0);
+      final source = MutableFact(0);
       var evaluations = 0;
-      final rule = scope.derived(() {
+      final rule = DerivedFact(() {
         evaluations++;
         if (source.value == 1) throw StateError('retry');
         return source.value;
@@ -556,21 +445,21 @@ void main() {
     });
 
     test('a failure reaches every dependent but is reported once', () {
-      final source = scope.source(1);
-      final broken = scope.derived(
+      final source = MutableFact(1);
+      final broken = DerivedFact(
         () => source.value > 0
             ? source.value
             : throw const FormatException('broken'),
       );
-      final next = scope.derived(() => broken.value + 1);
-      final last = scope.derived(() => next.value + broken.value)..keepAlive();
-      final safe = scope.derived(() {
+      final next = DerivedFact(() => broken.value + 1);
+      final last = DerivedFact(() => next.value + broken.value).subscribed();
+      final safe = DerivedFact(() {
         try {
           return next.value;
         } on FormatException {
           return -1;
         }
-      })..keepAlive();
+      }).subscribed();
 
       source.value = 0;
       expect(errors, hasLength(1));
@@ -583,16 +472,16 @@ void main() {
     });
 
     test('a failure is reported once when a rule changes hands', () {
-      final first = scope.source(true);
-      final input = scope.source(1);
-      final rule = scope.derived(
+      final first = MutableFact(true);
+      final input = MutableFact(1);
+      final rule = DerivedFact(
         () => input.value > 0 ? 1 : throw StateError('no'),
       );
       // Subscribed in this order, the second reader is updated first.
-      scope.derived(() => first.value ? 0 : rule.value).keepAlive();
-      scope.derived(() => first.value ? rule.value : 0).keepAlive();
+      DerivedFact(() => first.value ? 0 : rule.value).subscribed();
+      DerivedFact(() => first.value ? rule.value : 0).subscribed();
 
-      scope.batch(() {
+      batch(() {
         first.value = false;
         input.value = 0;
       });
@@ -600,24 +489,9 @@ void main() {
       expect(rule.listenerCount, 1);
     });
 
-    test('a rule that fails at first can still be listened to', () {
-      final source = scope.source<int?>(null);
-      final rule = scope.derived(() => require(source) * 2);
-      final seen = <int>[];
-      rule.addListener(() => seen.add(rule.value));
-      expect(errors, [isA<MissingFactException>()]);
-
-      source.value = 1;
-      expect(seen, [2]);
-      source.value = null;
-      source.value = 1;
-      expect(seen, [2, 2], reason: 'a recovery is announced');
-      expect(errors, hasLength(2));
-    });
-
     test('a recovery is announced even if a batch ends on null', () {
-      final input = scope.source(1);
-      final rule = scope.derived<int?>(
+      final input = MutableFact(1);
+      final rule = DerivedFact<int?>(
         () => switch (input.value) {
           < 0 => throw StateError('negative'),
           0 => null,
@@ -628,7 +502,7 @@ void main() {
       rule.addListener(() => seen.add(rule.value));
 
       input.value = -1;
-      scope.batch(() {
+      batch(() {
         input.value = 2;
         expect(rule.value, 2);
         input.value = 0;
@@ -638,14 +512,14 @@ void main() {
     });
 
     test('listeners skip a change that a failure has replaced', () {
-      final input = scope.source(1);
-      final rule = scope.derived(
+      final input = MutableFact(1);
+      final rule = DerivedFact(
         () => input.value > 0 ? input.value : throw StateError('no'),
       );
       final seen = <int>[];
       rule.addListener(() => seen.add(rule.value));
 
-      scope.batch(() {
+      batch(() {
         input.value = 2;
         expect(rule.value, 2);
         input.value = -1;
@@ -657,41 +531,15 @@ void main() {
     });
 
     test('a detached rule only throws to its reader', () {
-      final rule = scope.derived<int>(() => throw StateError('no'));
+      final rule = DerivedFact<int>(() => throw StateError('no'));
       expect(() => rule.value, throwsStateError);
       expect(errors, isEmpty);
-    });
-
-    test('a failing reporter does not break the graph', () async {
-      final uncaught = <Object>[];
-      await runZonedGuarded(() async {
-        final scope = Scope(
-          errorReporter: (_, _, {meta}) => throw StateError('reporter'),
-        );
-        final source = scope.source(0);
-        final seen = <int>[];
-        source
-          ..addListener(() => throw StateError('listener'))
-          ..addListener(() => seen.add(source.value))
-          ..value = 1
-          ..value = 2;
-        expect(seen, [1, 2]);
-        await turn();
-      }, (error, _) => uncaught.add(error));
-      expect(uncaught.map((error) => '$error').toSet(), {
-        'Bad state: reporter',
-      });
-    });
-
-    test('a rule disposed before its first read has no value', () {
-      final rule = scope.derived(() => 1)..dispose();
-      expect(() => rule.value, throwsStateError);
     });
   });
 
   group('stream', () {
     test('delivers changes without replay to every subscription', () async {
-      final source = scope.source(0)..value = 1;
+      final source = MutableFact(0)..value = 1;
       final first = <int>[];
       final second = <int>[];
       final a = source.stream.listen(first.add);
@@ -709,14 +557,33 @@ void main() {
       expect(source.hasListeners, isFalse);
     });
 
+    test('is equal to itself, so a builder does not subscribe again', () {
+      final source = MutableFact(0);
+      expect(source.stream, source.stream);
+    });
+
+    test('holds changes during a pause', () async {
+      final source = MutableFact(0);
+      final seen = <int>[];
+      final subscription = source.stream.listen(seen.add)..pause();
+      source
+        ..value = 1
+        ..value = 2;
+      expect(seen, isEmpty);
+      subscription.resume();
+      await turn();
+      expect(seen, [1, 2]);
+      await subscription.cancel();
+    });
+
     test('of a derived fact connects it only while subscribed', () async {
-      final source = scope.source(1);
-      final doubled = scope.derived(() => source.value * 2);
+      final source = MutableFact(1);
+      final doubled = DerivedFact(() => source.value * 2);
       final seen = <int>[];
       final subscription = doubled.stream.listen(seen.add);
       expect(source.hasListeners, isTrue);
 
-      scope.batch(() {
+      batch(() {
         source.value = 2;
         source.value = 3;
       });
@@ -725,113 +592,5 @@ void main() {
       await subscription.cancel();
       expect(source.hasListeners, isFalse);
     });
-
-    test('closes with its fact', () async {
-      final source = scope.source(0);
-      final closed = expectLater(source.stream, emitsDone);
-      source.dispose();
-      await closed;
-    });
   });
-
-  group('required inputs', () {
-    test('make a nullable rule absent', () {
-      final input = scope.absent<int>(label: 'input');
-      final next = scope.derived<int?>(() => require(input) + 1);
-      final last = scope.derived<int?>(() => require(next) + 1)..keepAlive();
-      expect((next.value, last.value), (null, null));
-      input.value = 1;
-      expect(last.value, 3);
-      input.value = null;
-      expect(last.value, isNull);
-      expect(errors, isEmpty);
-    });
-
-    test('fail any other rule with the missing label', () {
-      final input = scope.absent<int>(label: 'input');
-      final next = scope.derived(() => require(input) + 1);
-      expect(
-        () => next.value,
-        throwsA(
-          isA<MissingFactException>().having((e) => e.label, 'label', 'input'),
-        ),
-      );
-    });
-  });
-
-  group('composite facts', () {
-    test('combine grounds until each is withdrawn', () {
-      final total = scope.compose<int>(
-        empty: 0,
-        combine: (values) => values.reduce((a, b) => a + b),
-      );
-      final seen = <int>[];
-      total.addListener(() => seen.add(total.value));
-
-      final one = scope.child()..prove(total, 1);
-      final two = scope.child()..prove(total, 2);
-      one.dispose();
-      two.dispose();
-      expect(seen, [1, 3, 2, 0]);
-    });
-
-    test('include a rule only while it yields a value', () {
-      final input = scope.absent<int>();
-      final any = scope.any();
-      final branch = scope.child()
-        ..proveBy(any, () => require(input) > 0, reason: 'positive');
-      expect(any.value, isFalse);
-      expect(any.activeHolders, isEmpty);
-
-      input.value = 1;
-      expect(any.value, isTrue);
-      expect(any.activeHolders, ['positive']);
-      branch.dispose();
-      expect((any.value, input.hasListeners), (false, false));
-    });
-
-    test('fail together with one of their rules', () {
-      final input = scope.source(0);
-      final any = scope.any();
-      scope.prove(any, true);
-      final branch = scope.child()
-        ..proveBy(
-          any,
-          () => input.value > 0 || (throw StateError('broken')),
-        );
-      expect(errors, [isStateError]);
-      expect(() => any.value, throwsStateError);
-
-      input.value = 1;
-      expect(any.value, isTrue);
-      input.value = 0;
-      expect(errors, hasLength(2));
-      branch.dispose();
-      expect((any.value, input.hasListeners), (true, false));
-    });
-  });
-}
-
-/// Equal to every other instance, so tracking has to use identity.
-@immutable
-final class _AlwaysEqual implements ValueListenable<int> {
-  _AlwaysEqual(int value) : source = ExternalValue(value);
-
-  final ExternalValue<int> source;
-
-  @override
-  int get value => source.value;
-
-  @override
-  void addListener(void Function() listener) => source.addListener(listener);
-
-  @override
-  void removeListener(void Function() listener) =>
-      source.removeListener(listener);
-
-  @override
-  bool operator ==(Object other) => other is _AlwaysEqual;
-
-  @override
-  int get hashCode => 0;
 }

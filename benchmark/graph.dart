@@ -10,9 +10,8 @@ void main(List<String> args) {
     _memory(args.single);
     return;
   }
-  final scope = Scope();
   for (final count in [1, 8]) {
-    final source = scope.source(0);
+    final source = MutableFact(0);
     var calls = 0;
     for (var i = 0; i < count; i++) {
       source.addListener(() => calls++);
@@ -24,36 +23,40 @@ void main(List<String> args) {
   _events();
   _lifetimes();
 
-  final input = scope.source(0);
-  final left = scope.derived(() => input.value + 1);
-  final right = scope.derived(() => input.value * 2);
-  final sum = scope.derived(() => left.value + right.value);
+  final scope = Scope();
+  final input = MutableFact(0);
+  final left = DerivedFact(() => input.value + 1);
+  final right = DerivedFact(() => input.value * 2);
+  final sum = DerivedFact(() => left.value + right.value);
   _measure('lazy diamond', () {
     input.value++;
     return sum.value;
   });
-  sum.keepAlive();
+  scope.keepAlive(sum);
   _measure('live diamond', () {
     input.value++;
     return sum.value;
   });
 
-  final selector = scope.source(0);
-  final inputs = List.generate(8, scope.source);
-  final selected = scope.derived(() => inputs[selector.value % 8].value)
-    ..keepAlive();
+  final selector = MutableFact(0);
+  final inputs = List.generate(8, MutableFact.new);
+  final selected = DerivedFact(() => inputs[selector.value % 8].value);
+  scope.own(Scope()).keepAlive(selected);
   _measure('switch input', () {
     selector.value++;
     return selected.value;
   });
-  selected.dispose();
-  final total = scope.derived(() {
+  for (final item in scope.owned.whereType<Scope>()) {
+    item.dispose();
+  }
+  final total = DerivedFact(() {
     var result = 0;
     for (final source in inputs) {
       result += source.value;
     }
     return result;
-  })..keepAlive();
+  });
+  scope.keepAlive(total);
   _measure('8 inputs', () {
     inputs.first.value++;
     return total.value;
@@ -62,7 +65,7 @@ void main(List<String> args) {
 
 void _events() {
   for (final count in [1, 8]) {
-    final event = Scope().event<int>();
+    final event = Event<int>();
     var calls = 0;
     for (var i = 0; i < count; i++) {
       event.stream.listen((_) => calls++);
@@ -77,8 +80,8 @@ void _events() {
 void _lifetimes() {
   final root = Scope();
   _measure('scope lifetime', () {
-    final scope = root.child();
-    final fact = scope.source(0);
+    final scope = root.own(Scope());
+    final fact = MutableFact(0);
     scope.onChange(fact, (_, _) {});
     fact.value = 1;
     scope.dispose();
@@ -105,18 +108,20 @@ void _measure(String name, int Function() step) {
 
 void _memory(String kind) {
   const count = 150000;
-  late final scope = Scope();
+  final scope = Scope();
   final objects = switch (kind) {
-    'pairs' => List.generate(count, (i) {
-      final a = scope.source(i);
-      final b = scope.source(1);
-      return scope.derived(() => a.value + b.value)..keepAlive();
+    'pairs' => List<Object>.generate(count, (i) {
+      final a = MutableFact(i);
+      final b = MutableFact(1);
+      final sum = DerivedFact(() => a.value + b.value);
+      scope.keepAlive(sum);
+      return sum;
     }),
-    'scopes' => List.generate(count, (_) => Scope(label: 'empty')),
+    'scopes' => List<Object>.generate(count, (_) => Scope()),
     _ => throw ArgumentError.value(kind),
   };
   final rss = ProcessInfo.currentRss;
   // Use the entire graph after sampling to keep all objects reachable.
-  final checksum = objects.fold<int>(0, (n, item) => n + item.label.length);
-  stdout.writeln('$count $kind: $rss bytes RSS ($checksum)');
+  final kept = objects.where((item) => !identical(item, scope)).length;
+  stdout.writeln('$count $kind: $rss bytes RSS ($kept)');
 }

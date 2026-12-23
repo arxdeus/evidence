@@ -1,21 +1,15 @@
 import 'dart:async';
 
 import 'package:evidence/evidence.dart';
-import 'package:evidence/inspector.dart';
-import 'package:test/test.dart';
 
 import 'support.dart';
 
 void main() {
-  late Scope scope;
   late Event<int> event;
   late List<String> log;
-  late List<Object> errors;
   setUp(() {
     log = [];
-    errors = [];
-    scope = Scope(errorReporter: (error, _, {meta}) => errors.add(error));
-    event = scope.event<int>();
+    event = Event();
   });
 
   StreamSubscription<int> listen(String name, [void Function(int)? then]) =>
@@ -108,15 +102,6 @@ void main() {
       await second.cancel();
     });
 
-    test('dispose lets the event finish and then closes listeners', () {
-      listen('a', (_) => event.dispose());
-      listen('b');
-      event
-        ..emit(1)
-        ..emit(2);
-      expect(log, ['a1', 'b1', 'a.', 'b.']);
-    });
-
     test('a nested emit throws and does not break delivery', () {
       listen('a', (n) {
         if (n > 1) return;
@@ -158,18 +143,6 @@ void main() {
       await subscription.cancel();
     });
 
-    test('held events arrive before the end of the stream', () async {
-      final subscription = listen('a')..pause();
-      event
-        ..emit(1)
-        ..dispose();
-      expect(log, isEmpty);
-      subscription.resume();
-      await turn();
-      expect(log, ['a1', 'a.']);
-      await subscription.cancel();
-    });
-
     test('canceling drops the held events', () async {
       final subscription = listen('a')..pause();
       event.emit(1);
@@ -178,49 +151,5 @@ void main() {
       await turn();
       expect(log, isEmpty);
     });
-  });
-
-  test('a listener that arrives after disposal is closed', () async {
-    event.dispose();
-    listen('a');
-    await turn();
-    expect(log, ['a.']);
-  });
-
-  test('disposing the scope closes the event', () {
-    listen('a');
-    scope.dispose();
-    event.emit(1);
-    expect(log, ['a.']);
-  });
-
-  test('scope.on ends with the listening scope', () {
-    final branch = scope.child()
-      ..on(event, (n) {
-        log.add('on$n');
-        if (n == 2) throw StateError('handler');
-      });
-    event
-      ..emit(1)
-      ..emit(2);
-    branch.dispose();
-    event.emit(3);
-    expect(log, ['on1', 'on2']);
-    expect(errors, [isStateError]);
-  });
-
-  test('trace records the source and hides redacted payloads', () {
-    final traced = Scope(diagnostics: const Diagnostics.full());
-    traced.event<String>(label: 'open').emit('shown', source: 'button');
-    traced
-        .event<String>(label: 'secret', redactFromTrace: true)
-        .emit('password');
-    final entries = traced.trace.entries.where(
-      (entry) => entry.kind == TraceEntryKind.eventEmitted,
-    );
-    expect(
-      [for (final e in entries) (e.label, e.detail, e.ownerLabel)],
-      [('open', 'shown', 'button'), ('secret', '<redacted>', null)],
-    );
   });
 }
