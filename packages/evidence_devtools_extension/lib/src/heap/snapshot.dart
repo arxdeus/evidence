@@ -137,6 +137,13 @@ final class FactInfo {
 
   /// The best name that is known.
   String get name => label ?? field ?? '$type #${_shortId(id)}';
+
+  /// The value with a note if the app would compute another one now.
+  String get valueNote => switch (state) {
+    RuleState(isComputed: false) => 'not computed',
+    RuleState(isSubscribed: false) => '$value (when last read)',
+    _ => value,
+  };
 }
 
 /// The stage of a rule. Mirrors the flags inside evidence.

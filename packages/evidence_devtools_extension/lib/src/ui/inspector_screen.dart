@@ -84,8 +84,8 @@ class _Toolbar extends StatelessWidget {
           (context, snapshot) => Text(
             snapshot == null
                 ? 'Reading…'
-                : '${snapshot.facts.length} facts, '
-                      '${snapshot.scopes.length} scopes, '
+                : 'Facts: ${snapshot.facts.length}, '
+                      'scopes: ${snapshot.scopes.length}, '
                       'read in ${snapshot.duration.inMilliseconds} ms',
             style: Theme.of(context).subtleTextStyle,
           ),

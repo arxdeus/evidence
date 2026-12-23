@@ -34,6 +34,7 @@ void main() {
       'isEmpty',
       'items',
       'lazy',
+      'unread',
     ]);
   });
 
@@ -43,7 +44,7 @@ void main() {
     inspector.filter.value = FactFilter.facts;
     expect(names(inspector), ['items']);
     inspector.filter.value = FactFilter.unused;
-    expect(names(inspector), ['broken', 'isEmpty', 'lazy']);
+    expect(names(inspector), ['broken', 'isEmpty', 'lazy', 'unread']);
     inspector
       ..filter.value = FactFilter.all
       ..query.value = 'BOOL';

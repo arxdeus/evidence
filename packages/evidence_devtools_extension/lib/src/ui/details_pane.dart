@@ -153,7 +153,9 @@ class _Inspected extends StatelessWidget {
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
       if (inspection.value case final value?)
-        _Section('Content', [ObjectTree(inspector.connection, value)]),
+        _Section('Content, as of the last look', [
+          ObjectTree(inspector.connection, value),
+        ]),
       if (inspection.rule case final rule?)
         _Section('Computed in', [_CodeText(rule)]),
       if (inspection.listeners.isNotEmpty)

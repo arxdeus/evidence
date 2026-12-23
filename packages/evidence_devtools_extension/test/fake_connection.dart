@@ -75,6 +75,7 @@ Snapshot shop({Duration duration = Duration.zero}) => Snapshot(
     newFact(3, 'isEmpty', type: 'bool', state: 7, value: 'false', inputs: [2]),
     newFact(4, 'broken', state: 7, value: 'Bad state: no', hasFailed: true),
     newFact(5, 'lazy', state: 0, value: '', inputs: [2]),
+    newFact(11, 'unread', state: 1, value: '9'),
   ],
   events: [
     EventInfo(id: 6, label: 'checkedOut', type: 'int', subscriptions: [60]),
