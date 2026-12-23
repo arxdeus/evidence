@@ -39,10 +39,9 @@ sealed class Fact<T> implements ValueListenable<T> {
   int _recordedBy = 0;
 
   _Edge? _dependents;
-  List<void Function()>? _listeners;
 
-  /// Whether [_listeners] is being iterated and has to be copied on change.
-  bool _isIterated = false;
+  /// Replaced on every change, so that a delivery can iterate over it.
+  List<void Function()>? _listeners;
 
   /// Whether the listeners have yet to hear of a change from [_before].
   bool _isPending = false;
@@ -66,7 +65,7 @@ sealed class Fact<T> implements ValueListenable<T> {
 
   void _forward() => _controller.add(_value);
 
-  /// Called before the first subscriber is added.
+  /// Called after the first subscriber is added.
   void _activate() {}
 
   /// Called after the last subscriber is removed.
@@ -79,38 +78,45 @@ sealed class Fact<T> implements ValueListenable<T> {
   /// Its error goes to the zone and does not stop the other listeners.
   @override
   void addListener(void Function() listener) {
-    if (!hasListeners) _activate();
-    _separateListeners();
-    (_listeners ??= []).add(listener);
+    final isFirst = !hasListeners;
+    // A change from before the subscription is not news.
+    if (isFirst) _refresh();
+    _listeners = [...?_listeners, listener];
+    if (isFirst) _activate();
   }
 
   /// Removes [listener]. A change that is being delivered still reaches it.
   @override
   void removeListener(void Function() listener) {
-    _separateListeners();
-    final listeners = _listeners;
-    if (listeners == null || !listeners.remove(listener)) return;
-    if (listeners.isNotEmpty) return;
+    final index = _listeners?.indexOf(listener) ?? -1;
+    if (index < 0) return;
+    final rest = [...?_listeners]..removeAt(index);
+    if (rest.isNotEmpty) {
+      _listeners = rest;
+      return;
+    }
     _listeners = null;
     _isPending = false;
     _before = null;
     if (!hasListeners) _deactivate();
   }
 
-  void _separateListeners() {
-    if (!_isIterated) return;
-    _isIterated = false;
-    _listeners = [...?_listeners];
-  }
+  // In a cycle, activating or deactivating a rule can lead back to it. Both
+  // steps may then meet edges that the inner one has already handled.
 
   void _attach(_Edge edge) {
-    if (!hasListeners) _activate();
-    edge.next = _dependents;
+    if (edge.isAttached) return;
+    final isFirst = !hasListeners;
+    edge
+      ..isAttached = true
+      ..next = _dependents;
     _dependents?.previous = edge;
     _dependents = edge;
+    if (isFirst) _activate();
   }
 
   void _detach(_Edge edge) {
+    if (!edge.isAttached) return;
     final _Edge(:previous, :next) = edge;
     if (previous == null) {
       _dependents = next;
@@ -119,6 +125,7 @@ sealed class Fact<T> implements ValueListenable<T> {
     }
     next?.previous = previous;
     edge
+      ..isAttached = false
       ..previous = null
       ..next = null;
     if (!hasListeners) _deactivate();
@@ -130,6 +137,7 @@ sealed class Fact<T> implements ValueListenable<T> {
     }
   }
 
+  @pragma('vm:prefer-inline')
   bool _isSame(T a, T b) {
     final equality = _equality;
     return equality == null ? identical(a, b) || a == b : equality(a, b);
@@ -155,16 +163,13 @@ sealed class Fact<T> implements ValueListenable<T> {
     // Several writes may have led back to the first value.
     if (before is! FactFailure && _isSame(before as T, _value)) return;
 
-    final listeners = _listeners!;
-    _isIterated = true;
-    for (final listener in listeners) {
+    for (final listener in _listeners!) {
       try {
         listener();
       } on Object catch (error, stack) {
         Zone.current.handleUncaughtError(error, stack);
       }
     }
-    _isIterated = false;
   }
 }
 
@@ -179,6 +184,7 @@ final class MutableFact<T> extends Fact<T> {
   }
 
   @override
+  @pragma('vm:prefer-inline')
   T get value {
     _graph.reader?._record(this);
     return _value;
@@ -188,17 +194,19 @@ final class MutableFact<T> extends Fact<T> {
   ///
   /// Throws a [StateError] inside a rule: it computes a value and has no
   /// effects.
+  @pragma('vm:prefer-inline')
   set value(T next) {
-    if (_graph.reader != null) {
+    final graph = _graph;
+    if (graph.reader != null) {
       throw StateError('Cannot write a fact while computing another one');
     }
     if (_isSame(_value, next)) return;
     final before = _value;
     _value = next;
-    _graph.epoch++;
+    graph.epoch++;
     _publish(before);
     _invalidateDependents();
-    _graph.settle();
+    graph.settle();
   }
 
   /// Writes the value computed from the current one.
@@ -237,6 +245,7 @@ final class DerivedFact<T> extends Fact<T> {
   bool _isRunning = false;
 
   @override
+  @pragma('vm:prefer-inline')
   T get value {
     // Record a cycle too, so that its members recover together.
     if (!_isRunning) _refresh();
@@ -250,19 +259,20 @@ final class DerivedFact<T> extends Fact<T> {
 
   @override
   void _activate() {
-    // A cycle leads back here.
     if (_isSubscribed) return;
     _refresh();
     _isDirty = false;
     _isSubscribed = true;
     for (var edge = _inputs; edge != null; edge = edge.nextInput) {
       edge.source._attach(edge);
+      if (!_isSubscribed) return;
     }
     _reportFailure();
   }
 
   @override
   void _deactivate() {
+    if (!_isSubscribed) return;
     _isSubscribed = false;
     for (var edge = _inputs; edge != null; edge = edge.nextInput) {
       edge.source._detach(edge);
@@ -366,6 +376,7 @@ final class DerivedFact<T> extends Fact<T> {
   /// Most rules read the same inputs in the same order, which only moves the
   /// cursor. Any other read inserts an edge there, and the edges left behind
   /// the last read are dropped in the end.
+  @pragma('vm:prefer-inline')
   void _record(Fact<Object?> source) {
     final run = _graph.run;
     if (source._recordedBy == run) return;
@@ -504,6 +515,9 @@ final class _Edge {
 
   /// The version of [source] that [target] has seen.
   int version;
+
+  /// Whether this edge is among the dependents of [source].
+  bool isAttached = false;
 
   _Edge? previous;
   _Edge? next;

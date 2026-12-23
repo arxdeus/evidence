@@ -139,7 +139,8 @@ void main() {
   for (final hasCycles in [false, true]) {
     final kind = hasCycles ? 'cyclic' : 'acyclic';
     test('random $kind graphs agree with a plain evaluation', () {
-      for (var seed = 0; seed < 1000; seed++) {
+      // 4121: a cycle that loses a subscriber while it is being subscribed.
+      for (final seed in [for (var i = 0; i < 1000; i++) i, 4121]) {
         _Fuzzer(seed, hasCycles: hasCycles).run();
       }
     });
