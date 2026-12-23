@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:evidence/src/observer.dart';
 import 'package:evidence/src/subscription.dart';
-import 'package:meta/meta.dart';
 
 /// A trigger with a payload.
 ///
@@ -24,7 +23,8 @@ final class Event<E> {
   /// The payloads, delivered while [emit] runs.
   ///
   /// A paused subscription receives them after it resumes.
-  Stream<E> get stream => _EventStream(this);
+  Stream<E> get stream =>
+      SyncStream(this, (onData) => _EventSubscription(this, onData));
 
   /// Delivers [payload] to the listeners subscribed at this moment.
   ///
@@ -69,32 +69,6 @@ final class Event<E> {
     }
     subscriptions.removeAt(index);
   }
-}
-
-@immutable
-final class _EventStream<E> extends Stream<E> {
-  const _EventStream(this._event);
-
-  final Event<E> _event;
-
-  @override
-  bool get isBroadcast => true;
-
-  @override
-  StreamSubscription<E> listen(
-    void Function(E payload)? onData, {
-    Function? onError,
-    void Function()? onDone,
-    bool? cancelOnError,
-  }) => _EventSubscription(_event, onData);
-
-  // A StreamBuilder must not subscribe again on every build.
-  @override
-  bool operator ==(Object other) =>
-      other is _EventStream && identical(other._event, _event);
-
-  @override
-  int get hashCode => identityHashCode(_event);
 }
 
 final class _EventSubscription<E> extends SyncSubscription<E> {

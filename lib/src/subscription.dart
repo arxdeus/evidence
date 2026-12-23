@@ -82,6 +82,38 @@ final class _Pause {
   final _Pause? outer;
 }
 
+/// A broadcast stream over [_source], a fact or an event.
+///
+/// Streams over the same source are equal, because a `StreamBuilder` must not
+/// subscribe again on every build.
+@internal
+@immutable
+final class SyncStream<T> extends Stream<T> {
+  /// Creates a stream that listens through [_subscribe].
+  const SyncStream(this._source, this._subscribe);
+
+  final Object _source;
+  final SyncSubscription<T> Function(void Function(T data)? onData) _subscribe;
+
+  @override
+  bool get isBroadcast => true;
+
+  @override
+  StreamSubscription<T> listen(
+    void Function(T data)? onData, {
+    Function? onError,
+    void Function()? onDone,
+    bool? cancelOnError,
+  }) => _subscribe(onData);
+
+  @override
+  bool operator ==(Object other) =>
+      other is SyncStream && identical(other._source, _source);
+
+  @override
+  int get hashCode => identityHashCode(_source);
+}
+
 /// Delivers events synchronously, in the zone of the listener.
 ///
 /// Holds them back during a pause. The sources of these subscriptions never
