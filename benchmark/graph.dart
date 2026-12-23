@@ -104,7 +104,7 @@ void _measure(String name, int Function() step) {
   stdout.writeln('$name: ${ns.toStringAsFixed(1)} ns/op ($checksum)');
 }
 
-Fact<int> _pair(int i) {
+ValueListenable<int> _pair(int i) {
   final a = Fact(i);
   final b = Fact(1);
   return Fact.derived(() => a.value + b.value);

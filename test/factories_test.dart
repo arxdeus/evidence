@@ -1,4 +1,5 @@
 import 'package:evidence/evidence.dart';
+import 'package:evidence/inspector.dart';
 
 import 'support.dart';
 
@@ -19,8 +20,12 @@ void main() {
       ..checkedOut.emit(cart.length.value);
     expect(payloads, [1]);
     expect(
-      [cart.items.label, cart.length.label, cart.checkedOut.label],
-      ['items', 'length', 'checkedOut'],
+      [
+        cart.items.label,
+        cart.checkedOut.label,
+        '${Inspector().explain(cart.length)}',
+      ],
+      ['items', 'checkedOut', startsWith('length = present (derived)')],
     );
 
     expect(await cart.orders.run((context) async => context.isActive), isTrue);

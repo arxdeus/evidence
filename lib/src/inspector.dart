@@ -4,6 +4,7 @@ import 'dart:math';
 import 'package:evidence/src/event.dart';
 import 'package:evidence/src/fact.dart';
 import 'package:evidence/src/observer.dart';
+import 'package:listen/listen.dart';
 
 /// Records changes and explains where values come from.
 ///
@@ -32,7 +33,7 @@ final class Inspector extends Observer {
   final String Function(Object source, Object? value) describe;
 
   final _trace = ListQueue<TraceEntry>();
-  final _facts = <WeakReference<Fact<Object?>>>[];
+  final _facts = <WeakReference<FactNode<Object?>>>[];
   int _cleanupLength = 64;
 
   /// The shape of [value], which is safe to send in an error report.
@@ -59,21 +60,30 @@ final class Inspector extends Observer {
   void clearTrace() => _trace.clear();
 
   /// The facts that have not been collected yet, oldest first.
-  Iterable<Fact<Object?>> get facts =>
-      _facts.map((reference) => reference.target).whereType<Fact<Object?>>();
+  Iterable<ValueListenable<Object?>> get facts => _nodes;
+
+  Iterable<FactNode<Object?>> get _nodes =>
+      _facts.map((reference) => reference.target).nonNulls;
 
   /// The rules that have read [fact].
-  Iterable<Fact<Object?>> dependentsOf(Fact<Object?> fact) =>
-      facts.where((rule) => rule.inputs.any((input) => identical(input, fact)));
+  Iterable<ValueListenable<Object?>> dependentsOf(
+    ValueListenable<Object?> fact,
+  ) => _nodes.where(
+    (rule) => rule.inputs.any((input) => identical(input, fact)),
+  );
 
   /// Traces the value of [fact] back to the facts that are written directly.
   ///
   /// Computes [fact] if necessary. Needs no installation.
-  Explanation explain(Fact<Object?> fact) => _explain(fact, Set.identity());
+  /// Throws an [ArgumentError] for a listenable from outside the graph.
+  Explanation explain(ValueListenable<Object?> fact) => switch (fact) {
+    final FactNode<Object?> node => _explain(node, Set.identity()),
+    _ => throw ArgumentError.value(fact, 'fact', 'Not a fact'),
+  };
 
   // The path holds only the ancestors: a shared input is explained under each
   // of its readers.
-  Explanation _explain(Fact<Object?> fact, Set<Object> path) {
+  Explanation _explain(FactNode<Object?> fact, Set<Object> path) {
     final outcome = fact.outcome;
     final isCycle = !path.add(fact);
     final causes = [
@@ -99,7 +109,7 @@ final class Inspector extends Observer {
   /// Ignores [describe], shows only labels that cannot contain parameters and
   /// computes nothing.
   String report() {
-    final facts = this.facts.toList();
+    final facts = _nodes.toList();
     final out = StringBuffer()
       ..writeln('Evidence @ ${_format(DateTime.now())}')
       ..writeln('Facts (${facts.length}); cached = last observed, not live');
@@ -123,7 +133,7 @@ final class Inspector extends Observer {
 
   @override
   void created(Object source) {
-    if (source is! Fact<Object?>) return;
+    if (source is! FactNode<Object?>) return;
     if (_facts.length >= _cleanupLength) {
       _facts.removeWhere((reference) => reference.target == null);
       _cleanupLength = max(64, _facts.length * 2);
@@ -171,7 +181,7 @@ final class Inspector extends Observer {
   }
 
   static String _labelOf(Object source) => switch (source) {
-    Fact(:final label?) || Event(:final label?) => label,
+    FactNode(:final label?) || Event(:final label?) => label,
     Event() => 'event',
     _ => 'fact',
   };

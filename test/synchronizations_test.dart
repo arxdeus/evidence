@@ -390,8 +390,8 @@ void main() {
   group('require', () {
     test('makes a nullable rule absent', () {
       final input = Fact<int?>(null);
-      final next = Fact<int?>.derived(() => require(input) + 1);
-      final last = Fact<int?>.derived(() => require(next) + 1).subscribed();
+      final next = Fact.derived<int?>(() => require(input) + 1);
+      final last = Fact.derived<int?>(() => require(next) + 1).subscribed();
       expect((next.value, last.value), (null, null));
       input.value = 1;
       expect(last.value, 3);
