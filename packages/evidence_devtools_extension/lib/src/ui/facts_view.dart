@@ -104,12 +104,11 @@ class _FactRow extends StatelessWidget {
         FactIcon(fact),
         TextCell(fact.name, flex: 3),
         TextCell(
-          fact.state?.isComputed ?? true ? fact.value : 'not computed',
+          fact.valueNote,
           flex: 4,
           style: switch (fact) {
             FactInfo(hasFailed: true) => theme.errorTextStyle,
-            FactInfo(state: RuleState(isComputed: false)) =>
-              theme.subtleTextStyle,
+            FactInfo(isLive: false) => theme.subtleFixedFontStyle,
             _ => theme.fixedFontStyle,
           },
         ),

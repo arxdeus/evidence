@@ -48,6 +48,7 @@ void main() {
     expect(find.text('List<String> (2)'), findsOneWidget);
     expect(find.text('Bad state: no'), findsOneWidget);
     expect(find.text('not computed'), findsOneWidget);
+    expect(find.text('9 (when last read)'), findsOneWidget);
   });
 
   check('filters with a button and with text', (tester, inspector) async {

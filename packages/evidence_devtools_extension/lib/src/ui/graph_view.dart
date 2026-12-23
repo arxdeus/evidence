@@ -155,7 +155,7 @@ class _Node extends StatelessWidget {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     return Material(
-      color: isSelected ? colors.selectedRowBackgroundColor : colors.surface,
+      color: isSelected ? selectedColor(colors) : colors.surface,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(densePadding),
         side: BorderSide(
@@ -181,7 +181,7 @@ class _Node extends StatelessWidget {
                 style: theme.regularTextStyle,
               ),
               Text(
-                fact.value,
+                fact.valueNote,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: theme.subtleFixedFontStyle,

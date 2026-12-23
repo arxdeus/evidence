@@ -43,6 +43,13 @@ class Hint extends StatelessWidget {
   );
 }
 
+/// The background of a selected object. Subtle text stays readable on it, unlike
+/// on the color that DevTools uses for its own rows.
+Color selectedColor(ColorScheme colors) => Color.alphaBlend(
+  colors.primary.withValues(alpha: 0.2),
+  colors.surface,
+);
+
 /// Tells facts, live rules, idle rules and failed rules apart.
 class FactIcon extends StatelessWidget {
   /// Creates an icon for [fact].
@@ -150,7 +157,7 @@ class SelectableRow extends StatelessWidget {
     final colors = Theme.of(context).colorScheme;
     return Material(
       color: switch (index) {
-        _ when isSelected => colors.selectedRowBackgroundColor,
+        _ when isSelected => selectedColor(colors),
         int(isEven: true) => colors.alternatingBackgroundColor1,
         _ => colors.alternatingBackgroundColor2,
       },

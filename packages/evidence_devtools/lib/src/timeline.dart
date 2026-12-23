@@ -14,9 +14,13 @@ bool _isEnabled = false;
 /// nothing is observed until the tab asks for the timeline, and recording stops
 /// a few seconds after the tab is closed. A release build contains none of it.
 void enableEvidenceTimeline() {
-  // The compiler has to see a constant to drop the rest.
+  // dart2js drops the recorder only if this condition stands alone.
   // ignore: do_not_use_environment
-  if (const bool.fromEnvironment('dart.vm.product') || _isEnabled) return;
+  if (!const bool.fromEnvironment('dart.vm.product')) _register();
+}
+
+void _register() {
+  if (_isEnabled) return;
   _isEnabled = true;
   final recorder = Recorder();
   registerExtension(timelineExtension, (_, parameters) async {
