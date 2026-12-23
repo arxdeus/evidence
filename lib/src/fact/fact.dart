@@ -8,6 +8,7 @@ import 'package:listen/listen.dart';
 part 'derived_fact.dart';
 part 'failures.dart';
 part 'graph.dart';
+part 'rule_state.dart';
 
 // How a change travels:
 //
@@ -340,13 +341,13 @@ extension FactGraph on FactNode<Object?> {
   /// Whether [lastOutcome] exists.
   bool get isComputed => switch (this) {
     Fact() => true,
-    final _DerivedFact<Object?> rule => rule._has(_DerivedFact._isComputed),
+    final _DerivedFact<Object?> rule => rule._state.isComputed,
   };
 
   /// Whether the graph keeps [lastOutcome] up to date.
   bool get isCurrent => switch (this) {
     Fact() => true,
-    final _DerivedFact<Object?> rule => rule._has(_DerivedFact._isSubscribed),
+    final _DerivedFact<Object?> rule => rule._state.isSubscribed,
   };
 
   /// The value or the [FactFailure] of the last evaluation, or `null` before

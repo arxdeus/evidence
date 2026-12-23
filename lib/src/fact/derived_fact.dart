@@ -4,17 +4,6 @@ part of 'fact.dart';
 final class _DerivedFact<T> extends FactNode<T> {
   _DerivedFact(this._compute, super.label, super.equality) : super._();
 
-  /// There is an outcome.
-  static const _isComputed = 1;
-
-  /// The inputs report their changes to this rule.
-  static const _isSubscribed = 2;
-
-  /// The outcome needs no check: until an input changes or, without a
-  /// subscription, until the outermost read ends.
-  static const _isFresh = 4;
-  static const _isRunning = 8;
-
   /// Up to this many inputs are searched one by one for a repeated read.
   static const _maxSearched = 32;
 
@@ -26,22 +15,18 @@ final class _DerivedFact<T> extends FactNode<T> {
   @override
   _Edge? _inputs;
 
-  /// A set of the flags above.
-  int _state = 0;
-
-  @pragma('vm:prefer-inline')
-  bool _has(int flags) => _state & flags != 0;
+  _RuleState _state = _RuleState.none;
 
   @override
   Object? get _outcome =>
-      _has(_isRunning) ? _nothing : _failure ?? _equality ?? _value;
+      _state.isRunning ? _nothing : _failure ?? _equality ?? _value;
 
   @override
   T get value {
     _refresh();
     // Record a cycle too, so that its members recover together.
     _Graph.reader?._record(this, _outcome);
-    if (_has(_isRunning)) {
+    if (_state.isRunning) {
       _Graph.hasCycles = true;
       throw CyclicDerivationError(label);
     }
@@ -65,20 +50,20 @@ final class _DerivedFact<T> extends FactNode<T> {
 
   @override
   void _activate() {
-    if (_has(_isSubscribed)) return;
+    if (_state.isSubscribed) return;
     _refresh();
-    _state |= _isFresh | _isSubscribed;
+    _state |= _RuleState.fresh | _RuleState.subscribed;
     for (var edge = _inputs; edge != null; edge = edge.nextInput) {
       edge.source._attach(edge);
-      if (!_has(_isSubscribed)) return;
+      if (!_state.isSubscribed) return;
     }
     _reportFailure();
   }
 
   @override
   void _deactivate() {
-    if (!_has(_isSubscribed)) return;
-    _state &= ~(_isSubscribed | _isFresh);
+    if (!_state.isSubscribed) return;
+    _state -= _RuleState.subscribed | _RuleState.fresh;
     for (var edge = _inputs; edge != null; edge = edge.nextInput) {
       edge.source._detach(edge);
     }
@@ -88,20 +73,20 @@ final class _DerivedFact<T> extends FactNode<T> {
 
   /// Schedules a check of this rule and of everything that depends on it.
   void _invalidate() {
-    if (!_has(_isFresh)) return;
-    _state &= ~_isFresh;
+    if (!_state.isFresh) return;
+    _state -= _RuleState.fresh;
     _Graph.stale.add(this);
     _invalidateDependents();
   }
 
   @override
   void _expire() {
-    if (!_has(_isSubscribed)) _state &= ~_isFresh;
+    if (!_state.isSubscribed) _state -= _RuleState.fresh;
   }
 
   @override
   void _settle() {
-    if (!_has(_isSubscribed)) return;
+    if (!_state.isSubscribed) return;
     _refresh();
     _reportFailure();
   }
@@ -109,18 +94,18 @@ final class _DerivedFact<T> extends FactNode<T> {
   @override
   @pragma('vm:prefer-inline')
   void _refresh() {
-    if (!_has(_isFresh | _isRunning)) _check();
+    if (_state.needsCheck) _check();
   }
 
   void _check() {
     final isOutermost = _Graph.beginRead();
-    if (!_has(_isSubscribed)) _Graph.detached.add(this);
+    if (!_state.isSubscribed) _Graph.detached.add(this);
     // A write during the check makes this rule stale again.
-    _state |= _isFresh | _isRunning;
+    _state |= _RuleState.fresh | _RuleState.running;
     try {
-      if (!_has(_isComputed) || _hasNewInputs()) _evaluate();
+      if (!_state.isComputed || _hasNewInputs()) _evaluate();
     } finally {
-      _state &= ~_isRunning;
+      _state -= _RuleState.running;
       if (isOutermost) _Graph.endRead();
     }
   }
@@ -172,9 +157,9 @@ final class _DerivedFact<T> extends FactNode<T> {
   }
 
   void _commit(T next) {
-    if (!_has(_isComputed)) {
+    if (!_state.isComputed) {
       _value = next;
-      _state |= _isComputed;
+      _state |= _RuleState.computed;
     } else if (_failure case final failure?) {
       _failure = null;
       _value = next;
@@ -188,10 +173,10 @@ final class _DerivedFact<T> extends FactNode<T> {
   }
 
   void _fail(Object error, StackTrace stack) {
-    final isFirst = !_has(_isComputed);
+    final isFirst = !_state.isComputed;
     final before = isFirst ? null : _failure ?? _value;
     _failure = _inputFailure(error) ?? FactFailure._(error, stack);
-    _state |= _isComputed;
+    _state |= _RuleState.computed;
     if (!isFirst) _publish(before);
   }
 
@@ -239,7 +224,7 @@ final class _DerivedFact<T> extends FactNode<T> {
     } else {
       cursor.nextInput = edge;
     }
-    if (_has(_isSubscribed)) source._attach(edge);
+    if (_state.isSubscribed) source._attach(edge);
   }
 
   /// Whether an edge up to [last] leads to [source].
@@ -274,7 +259,7 @@ final class _DerivedFact<T> extends FactNode<T> {
     } else {
       last.nextInput = null;
     }
-    if (!_has(_isSubscribed)) return;
+    if (!_state.isSubscribed) return;
     for (; edge != null; edge = edge.nextInput) {
       edge.source._detach(edge);
     }
@@ -311,7 +296,7 @@ final class _Edge {
     if (source is _DerivedFact<Object?>) {
       source._refresh();
       // Only the next evaluation can tell whether the cycle is still there.
-      if (source._has(_DerivedFact._isRunning)) return true;
+      if (source._state.isRunning) return true;
     }
     return !identical(source._outcome, outcome);
   }
