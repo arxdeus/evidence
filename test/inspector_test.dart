@@ -106,6 +106,15 @@ void main() {
       expect(bounded.trace, isEmpty);
     });
 
+    test('adds no inputs to the rules it describes', () {
+      final hidden = MutableFact(false, label: 'hidden');
+      Inspector(describe: (_, _) => '${hidden.value}').install();
+      final source = MutableFact(1);
+      final rule = DerivedFact(() => source.value + 1)..value;
+      source.value = 2;
+      expect([rule.value, ...rule.inputs], [3, same(source)]);
+    });
+
     test('survives a value that cannot be printed', () {
       final fact = MutableFact<Object?>(null, label: 'fact');
       fact.value = _Unprintable();
