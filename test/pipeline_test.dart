@@ -110,6 +110,32 @@ void main() {
       await tasks.finish('b');
       expect(await second, 'b');
     });
+
+    for (final MapEntry(key: name, value: transformer) in _strategies.entries) {
+      test('$name keeps a task submitted right after another one', () async {
+        final pipeline = Pipeline(transformer: transformer);
+        Future<bool> task(PipelineEventContext context) async {
+          await turn();
+          return context.isActive;
+        }
+
+        expect(await pipeline.run(task), isTrue);
+        expect(await pipeline.run(task), isTrue, reason: 'after an await');
+        expect(
+          await pipeline.run(task).then((_) => pipeline.run(task)),
+          isTrue,
+          reason: 'inside then',
+        );
+        try {
+          await pipeline.run<void>((_) async {
+            await turn();
+            throw const FormatException();
+          });
+        } on FormatException {
+          expect(await pipeline.run(task), isTrue, reason: 'a retry');
+        }
+      });
+    }
   });
 
   group('a failing task', () {
