@@ -21,7 +21,7 @@ final class Inspector extends Observer {
     RangeError.checkNotNegative(capacity, 'capacity');
   }
 
-  static const _maxReportLength = 128 * 1024;
+  static const _reportLimit = 128 * 1024;
   static final _identifier = RegExp(r'^[A-Za-z_]+(?:\.[a-z_]+)*$');
 
   /// The maximum length of [trace].
@@ -84,51 +84,58 @@ final class Inspector extends Observer {
   // The path holds only the ancestors: a shared input is explained under each
   // of its readers.
   Explanation _explain(FactNode<Object?> fact, Set<Object> path) {
-    final outcome = fact.outcome;
-    final isCycle = !path.add(fact);
-    final causes = [
-      if (!isCycle)
-        for (final input in fact.inputs) _explain(input, path),
-    ];
-    if (!isCycle) path.remove(fact);
+    final label = _labelOf(fact);
+    final value = _describe(fact, fact.outcome);
+    if (!path.add(fact)) {
+      return Explanation(label, value: value, reason: 'cycle');
+    }
+    final causes = [for (final input in fact.inputs) _explain(input, path)];
+    path.remove(fact);
     return Explanation(
-      _labelOf(fact),
-      value: _describe(fact, outcome),
-      reason: switch (outcome) {
-        _ when isCycle => 'cycle',
-        FactFailure(error: MissingFactException(:final label)) =>
-          'missing: ${label ?? 'an input'}',
-        _ => fact.isDerived ? 'derived' : 'source',
-      },
+      label,
+      value: value,
       causes: causes,
+      reason: _reasonOf(fact),
     );
   }
+
+  static String _reasonOf(FactNode<Object?> fact) => switch (fact.lastOutcome) {
+    FactFailure(error: MissingFactException(:final label)) =>
+      'missing: ${label ?? 'an input'}',
+    _ => fact.isDerived ? 'derived' : 'source',
+  };
 
   /// Describes the last known state and [trace] without user data.
   ///
   /// Ignores [describe], shows only labels that cannot contain parameters and
   /// computes nothing.
   String report() {
+    final out = StringBuffer('Evidence @ ${_format(DateTime.now())}\n');
+    _reportFacts(out);
+    _reportTrace(out);
+    return out.toString();
+  }
+
+  void _reportFacts(StringBuffer out) {
     final facts = _nodes.toList();
-    final out = StringBuffer()
-      ..writeln('Evidence @ ${_format(DateTime.now())}')
-      ..writeln('Facts (${facts.length}); cached = last observed, not live');
+    out.writeln('Facts (${facts.length}); cached = last observed, not live');
     for (final fact in facts) {
-      if (out.length >= _maxReportLength) {
-        out.writeln('[facts truncated]');
-        break;
-      }
-      final state = fact.isComputed
-          ? shapeOf(fact, fact.lastOutcome)
-          : 'uncomputed';
-      final suffix = fact.isCurrent ? '' : ' [cached]';
-      out.writeln('${_safeLabelOf(fact)} = $state$suffix');
+      if (out.length >= _reportLimit) return out.writeln('[facts truncated]');
+      out.writeln('${_safeLabelOf(fact)} = ${_stateOf(fact)}');
     }
+  }
+
+  static String _stateOf(FactNode<Object?> fact) {
+    if (!fact.isComputed) return 'uncomputed [cached]';
+    final shape = shapeOf(fact, fact.lastOutcome);
+    return fact.isCurrent ? shape : '$shape [cached]';
+  }
+
+  void _reportTrace(StringBuffer out) {
     out.writeln('Recent changes (${_trace.length}, oldest first, UTC)');
     for (final entry in _trace) {
       out.writeln('${_format(entry.at)} ${entry._safeLabel}: ${entry._shape}');
     }
-    return out.toString();
   }
 
   @override

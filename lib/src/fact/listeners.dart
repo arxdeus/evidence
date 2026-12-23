@@ -12,6 +12,15 @@ final class Listener {
   final void Function() _callback;
   late Listener _previous;
   Listener? _next;
+
+  @pragma('vm:prefer-inline')
+  void _call() {
+    try {
+      _callback();
+    } on Object catch (error, stack) {
+      Zone.current.handleUncaughtError(error, stack);
+    }
+  }
 }
 
 /// A list of callbacks, held by its first node. An empty one is `null`.
@@ -81,11 +90,7 @@ extension Listeners on Listener? {
     final last = this?._previous;
     var node = _delivering = this;
     while (node != null) {
-      try {
-        node._callback();
-      } on Object catch (error, stack) {
-        Zone.current.handleUncaughtError(error, stack);
-      }
+      node._call();
       node = identical(node, last) ? null : node._next;
     }
     _delivering = null;

@@ -37,11 +37,18 @@ final class Event<E> {
     if (_isEmitting) throw StateError('Cannot emit an event from its listener');
     _isEmitting = true;
     try {
-      for (var i = 0; i < subscriptions.length; i++) {
-        subscriptions[i].add(payload);
-      }
+      _deliver(payload, subscriptions);
     } finally {
       _isEmitting = false;
+    }
+  }
+
+  static void _deliver<E>(
+    E payload,
+    List<_EventSubscription<E>> subscriptions,
+  ) {
+    for (var i = 0; i < subscriptions.length; i++) {
+      subscriptions[i].add(payload);
     }
   }
 

@@ -71,11 +71,11 @@ abstract final class _Graph {
     }
   }
 
+  /// Checks a rule or, if all are up to date, calls the listeners of a fact.
   static void _settleNext() {
     try {
-      stale.isNotEmpty
-          ? stale.removeFirst()._settle()
-          : changed.removeFirst()._notify();
+      if (stale.isNotEmpty) return stale.removeFirst()._settle();
+      changed.removeFirst()._notify();
     } on Object catch (error, stack) {
       Zone.current.handleUncaughtError(error, stack);
     }

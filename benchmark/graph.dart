@@ -10,6 +10,14 @@ void main(List<String> args) {
     _memory(args.single);
     return;
   }
+  _writes();
+  _events();
+  _lifetimes();
+  _diamonds();
+  _inputs();
+}
+
+void _writes() {
   for (final count in [1, 8]) {
     final source = Fact(0);
     var calls = 0;
@@ -19,42 +27,41 @@ void main(List<String> args) {
     _measure('$count listeners', () => ++source.value);
     if (calls != count * source.value) throw StateError('Lost notification');
   }
+}
 
-  _events();
-  _lifetimes();
-
-  final scope = Scope();
+void _diamonds() {
   final input = Fact(0);
   final left = Fact.derived(() => input.value + 1);
   final right = Fact.derived(() => input.value * 2);
   final sum = Fact.derived(() => left.value + right.value);
-  _measure('lazy diamond', () {
+  int step() {
     input.value++;
     return sum.value;
-  });
-  scope.keepAlive(sum);
-  _measure('live diamond', () {
-    input.value++;
-    return sum.value;
-  });
+  }
 
-  final selector = Fact(0);
+  _measure('lazy diamond', step);
+  sum.addListener(_ignore);
+  _measure('live diamond', step);
+}
+
+void _inputs() {
   final inputs = List.generate(8, Fact.new);
-  final selected = Fact.derived(() => inputs[selector.value % 8].value);
-  final selection = scope.own(Scope())..keepAlive(selected);
+  final selector = Fact(0);
+  final selected = Fact.derived(() => inputs[selector.value % 8].value)
+    ..addListener(_ignore);
   _measure('switch input', () {
     selector.value++;
     return selected.value;
   });
-  selection.dispose();
+  selected.removeListener(_ignore);
+
   final total = Fact.derived(() {
     var result = 0;
     for (final source in inputs) {
       result += source.value;
     }
     return result;
-  });
-  scope.keepAlive(total);
+  })..addListener(_ignore);
   _measure('8 inputs', () {
     inputs.first.value++;
     return total.value;
