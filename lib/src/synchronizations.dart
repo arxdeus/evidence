@@ -61,7 +61,7 @@ extension Synchronizations on Scope {
   /// [onDone] supplies another one for the end of the stream.
   void bind<S, T>(
     Stream<S> stream,
-    MutableFact<T> target,
+    Fact<T> target,
     T Function(S data) mapper, {
     void Function(Object error, StackTrace stack)? onError,
     T Function()? onDone,
@@ -74,9 +74,10 @@ extension Synchronizations on Scope {
 
   /// Creates a fact that follows [source], a listenable from outside the graph.
   Fact<T> watch<T>(ValueListenable<T> source, {String? label}) {
-    final fact = MutableFact<T>(source.value, label: label);
-    _observe(source, () => fact.value = source.value);
-    return fact;
+    final copy = Fact(source.value);
+    _observe(source, () => copy.value = source.value);
+    // Derived, so that nobody can write to it.
+    return Fact.derived(() => copy.value, label: label);
   }
 
   /// Keeps [fact] up to date without other subscribers.

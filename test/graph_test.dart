@@ -6,7 +6,7 @@ import 'support.dart';
 void main() {
   group('listeners', () {
     test('run in registration order over a fixed snapshot', () {
-      final source = MutableFact(0);
+      final source = Fact(0);
       final calls = <String>[];
       void added() => calls.add('added');
       void second() => calls.add('second');
@@ -30,7 +30,7 @@ void main() {
     });
 
     test('may remove themselves while running', () {
-      final source = MutableFact(0);
+      final source = Fact(0);
       final calls = <String>[];
       void head() {
         calls.add('head');
@@ -53,8 +53,8 @@ void main() {
     });
 
     test('see derived values that are already up to date', () {
-      final source = MutableFact(1);
-      final doubled = DerivedFact(() => source.value * 2).subscribed();
+      final source = Fact(1);
+      final doubled = Fact.derived(() => source.value * 2).subscribed();
       final seen = <int>[];
       source
         ..addListener(() => seen.add(doubled.value))
@@ -64,8 +64,8 @@ void main() {
     });
 
     test('of a derived fact run only when its value changes', () {
-      final source = MutableFact(1);
-      final isPositive = DerivedFact(() => source.value > 0);
+      final source = Fact(1);
+      final isPositive = Fact.derived(() => source.value > 0);
       final seen = <bool>[];
       isPositive.addListener(() => seen.add(isPositive.value));
 
@@ -76,7 +76,7 @@ void main() {
     });
 
     test('that throw are reported and do not stop the others', () {
-      final source = MutableFact(0);
+      final source = Fact(0);
       final seen = <int>[];
       source
         ..addListener(() => throw StateError('listener'))
@@ -90,13 +90,13 @@ void main() {
 
   group('custom equality', () {
     test('stops a change from spreading', () {
-      final source = MutableFact(1);
-      final parity = DerivedFact(
+      final source = Fact(1);
+      final parity = Fact.derived(
         () => [source.value.isEven],
         equality: (a, b) => a.single == b.single,
       );
       var evaluations = 0;
-      final text = DerivedFact(() {
+      final text = Fact.derived(() {
         evaluations++;
         return '${parity.value.single}';
       }).subscribed();
@@ -109,8 +109,8 @@ void main() {
 
     test('can publish a write of the same object', () {
       final items = <int>[];
-      final source = MutableFact(items, equality: (_, _) => false);
-      final length = DerivedFact(() => source.value.length).subscribed();
+      final source = Fact(items, equality: (_, _) => false);
+      final length = Fact.derived(() => source.value.length).subscribed();
       var calls = 0;
       source.addListener(() => calls++);
 
@@ -121,8 +121,8 @@ void main() {
 
     test('shows the same object to a rule without subscribers', () {
       final items = <int>[];
-      final source = MutableFact(items, equality: (_, _) => false);
-      final length = DerivedFact(() => source.value.length)..value;
+      final source = Fact(items, equality: (_, _) => false);
+      final length = Fact.derived(() => source.value.length)..value;
       items.add(1);
       source
         ..value = const []
@@ -133,7 +133,7 @@ void main() {
 
   group('batch', () {
     test('publishes only the final change', () {
-      final source = MutableFact(0);
+      final source = Fact(0);
       final seen = <int>[];
       source.addListener(() => seen.add(source.value));
 
@@ -146,7 +146,7 @@ void main() {
     });
 
     test('that restores the value publishes nothing', () {
-      final source = MutableFact(0);
+      final source = Fact(0);
       var calls = 0;
       source.addListener(() => calls++);
 
@@ -158,7 +158,7 @@ void main() {
     });
 
     test('drops a change whose listeners were all removed', () {
-      final source = MutableFact(0);
+      final source = Fact(0);
       var calls = 0;
       void before() => calls++;
       source.addListener(before);
@@ -175,9 +175,9 @@ void main() {
     });
 
     test('notifies a rule once for several changed inputs', () {
-      final a = MutableFact(1);
-      final b = MutableFact(2);
-      final sum = DerivedFact(() => a.value + b.value);
+      final a = Fact(1);
+      final b = Fact(2);
+      final sum = Fact.derived(() => a.value + b.value);
       final seen = <int>[];
       sum.addListener(() => seen.add(sum.value));
 
@@ -189,7 +189,7 @@ void main() {
     });
 
     test('keeps and publishes writes made before an error', () {
-      final source = MutableFact(0);
+      final source = Fact(0);
       final seen = <int>[];
       source.addListener(() => seen.add(source.value));
 
@@ -206,7 +206,7 @@ void main() {
     });
 
     test('stays open after an inner batch throws', () {
-      final source = MutableFact(0);
+      final source = Fact(0);
       final seen = <int>[];
       source.addListener(() => seen.add(source.value));
 
@@ -225,8 +225,8 @@ void main() {
     });
 
     test('delivers other facts when one listener throws', () {
-      final bad = MutableFact(0);
-      final good = MutableFact(0);
+      final bad = Fact(0);
+      final good = Fact(0);
       var calls = 0;
       bad.addListener(() => throw StateError('listener'));
       good.addListener(() => calls++);
@@ -239,7 +239,7 @@ void main() {
     });
 
     test('ends at the first await of an async action', () async {
-      final source = MutableFact(0);
+      final source = Fact(0);
       final seen = <int>[];
       source.addListener(() => seen.add(source.value));
 
@@ -258,9 +258,9 @@ void main() {
 
   group('derived rules', () {
     test('are lazy, cached and detached without subscribers', () {
-      final source = MutableFact(1);
+      final source = Fact(1);
       var evaluations = 0;
-      final next = DerivedFact(() {
+      final next = Fact.derived(() {
         evaluations++;
         return source.value + 1;
       });
@@ -274,11 +274,11 @@ void main() {
     });
 
     test('evaluate a diamond once and never show a mixed state', () {
-      final source = MutableFact(1);
-      final a = DerivedFact(() => source.value + 1);
-      final b = DerivedFact(() => source.value * 2);
+      final source = Fact(1);
+      final a = Fact.derived(() => source.value + 1);
+      final b = Fact.derived(() => source.value * 2);
       var evaluations = 0;
-      final sum = DerivedFact(() {
+      final sum = Fact.derived(() {
         evaluations++;
         return a.value + b.value;
       });
@@ -305,18 +305,18 @@ void main() {
     });
 
     test('check a shared input once per read', () {
-      final source = MutableFact(1);
+      final source = Fact(1);
       var evaluations = 0;
-      Fact<int> rule = source;
+      var rule = source;
       for (var i = 0; i < 40; i++) {
         final input = rule;
-        rule = DerivedFact(() {
+        rule = Fact.derived(() {
           evaluations++;
           return (input.value + input.value) % 7 + (input.value & 1);
         });
       }
       // Without a mark each level would double the work.
-      final last = DerivedFact(() => rule.value + source.value);
+      final last = Fact.derived(() => rule.value + source.value);
       last.value;
       expect(evaluations, 40);
       last
@@ -326,9 +326,9 @@ void main() {
     });
 
     test('do not run if the inputs are back to what they were', () {
-      final source = MutableFact(1);
+      final source = Fact(1);
       var evaluations = 0;
-      final next = DerivedFact(() {
+      final next = Fact.derived(() {
         evaluations++;
         return source.value + 1;
       })..value;
@@ -339,9 +339,9 @@ void main() {
     });
 
     test('are cached with their failure until an input changes', () {
-      final source = MutableFact(0);
+      final source = Fact(0);
       var evaluations = 0;
-      final rule = DerivedFact(() {
+      final rule = Fact.derived(() {
         evaluations++;
         return 10 ~/ source.value;
       });
@@ -353,9 +353,9 @@ void main() {
     });
 
     test('ignore untracked reads', () {
-      final tracked = MutableFact(1);
-      final ignored = MutableFact(10);
-      final sum = DerivedFact(
+      final tracked = Fact(1);
+      final ignored = Fact(10);
+      final sum = Fact.derived(
         () => tracked.value + untracked(() => ignored.value),
       ).subscribed();
 
@@ -368,9 +368,9 @@ void main() {
 
   group('dynamic dependencies', () {
     test('follow the inputs read by the last evaluation', () {
-      final count = MutableFact(0);
-      final inputs = List.generate(5, (i) => MutableFact(1 << i));
-      final total = DerivedFact(() {
+      final count = Fact(0);
+      final inputs = List.generate(5, (i) => Fact(1 << i));
+      final total = Fact.derived(() {
         var sum = 0;
         for (var i = 0; i < count.value; i++) {
           sum += inputs[i].value;
@@ -378,7 +378,7 @@ void main() {
         }
         return sum;
       }).subscribed();
-      final other = DerivedFact(() => inputs.first.value).subscribed();
+      final other = Fact.derived(() => inputs.first.value).subscribed();
 
       for (final n in [1, 5, 2, 1, 0, 3]) {
         count.value = n;
@@ -398,11 +398,11 @@ void main() {
     });
 
     test('do not evaluate for a branch that is no longer read', () {
-      final useA = MutableFact(true);
-      final a = MutableFact('a');
-      final b = MutableFact('b');
+      final useA = Fact(true);
+      final a = Fact('a');
+      final b = Fact('b');
       var evaluations = 0;
-      final chosen = DerivedFact(() {
+      final chosen = Fact.derived(() {
         evaluations++;
         return useA.value ? a.value : b.value;
       }).subscribed();
@@ -415,9 +415,9 @@ void main() {
     });
 
     test('survive reading another rule for the first time in a listener', () {
-      final source = MutableFact(1);
-      final other = MutableFact(10);
-      final late = DerivedFact(() => source.value + other.value);
+      final source = Fact(1);
+      final other = Fact(10);
+      final late = Fact.derived(() => source.value + other.value);
       final seen = <int>[];
       source
         ..addListener(() => seen.add(late.value))
@@ -432,27 +432,27 @@ void main() {
 
   group('errors', () {
     test('a direct or indirect cycle is reported', () {
-      late DerivedFact<int> self;
-      self = DerivedFact(() => self.value);
+      late Fact<int> self;
+      self = Fact.derived(() => self.value);
       expect(() => self.value, throwsA(isA<CyclicDerivationError>()));
 
-      late DerivedFact<int> a;
-      final b = DerivedFact(() => a.value);
-      a = DerivedFact(() => b.value);
+      late Fact<int> a;
+      final b = Fact.derived(() => a.value);
+      a = Fact.derived(() => b.value);
       expect(() => a.value, throwsA(isA<CyclicDerivationError>()));
     });
 
     test('members of a cycle recover together', () {
       for (final isSubscribed in [false, true]) {
-        final isCyclic = MutableFact(true);
-        late final DerivedFact<int> b;
-        final a = DerivedFact(() => isCyclic.value ? b.value : 1);
-        b = DerivedFact(() => a.value + 1);
+        final isCyclic = Fact(true);
+        late final Fact<int> b;
+        final a = Fact.derived(() => isCyclic.value ? b.value : 1);
+        b = Fact.derived(() => a.value + 1);
         if (isSubscribed) b.subscribed();
 
         expect(() => a.value, throwsA(isA<CyclicDerivationError>()));
         expect(() => b.value, throwsA(isA<CyclicDerivationError>()));
-        MutableFact(0).value = 1; // An unrelated write changes nothing.
+        Fact(0).value = 1; // An unrelated write changes nothing.
         expect(() => b.value, throwsA(isA<CyclicDerivationError>()));
 
         isCyclic.value = false;
@@ -462,17 +462,30 @@ void main() {
       }
     });
 
+    test('a derived fact cannot be written', () {
+      final source = Fact(1);
+      final next = Fact.derived(() => source.value + 1, label: 'next');
+      final isNamed = isStateError.having(
+        (e) => e.message,
+        'message',
+        contains('next'),
+      );
+      expect(() => next.value = 5, throwsA(isNamed));
+      expect(() => next.update((value) => value + 1), throwsA(isNamed));
+      expect(next.value, 2);
+    });
+
     test('a rule may not write facts', () {
-      final source = MutableFact(0);
-      final invalid = DerivedFact(() => ++source.value);
+      final source = Fact(0);
+      final invalid = Fact.derived(() => ++source.value);
       expect(() => invalid.value, throwsStateError);
       expect(source.value, 0);
     });
 
     test('a live rule reports its failure and then recovers', () {
-      final source = MutableFact(0);
+      final source = Fact(0);
       var evaluations = 0;
-      final rule = DerivedFact(() {
+      final rule = Fact.derived(() {
         evaluations++;
         if (source.value == 1) throw StateError('retry');
         return source.value;
@@ -490,15 +503,15 @@ void main() {
     });
 
     test('a failure reaches every dependent but is reported once', () {
-      final source = MutableFact(1);
-      final broken = DerivedFact(
+      final source = Fact(1);
+      final broken = Fact.derived(
         () => source.value > 0
             ? source.value
             : throw const FormatException('broken'),
       );
-      final next = DerivedFact(() => broken.value + 1);
-      final last = DerivedFact(() => next.value + broken.value).subscribed();
-      final safe = DerivedFact(() {
+      final next = Fact.derived(() => broken.value + 1);
+      final last = Fact.derived(() => next.value + broken.value).subscribed();
+      final safe = Fact.derived(() {
         try {
           return next.value;
         } on FormatException {
@@ -517,14 +530,14 @@ void main() {
     });
 
     test('a failure is reported once when a rule changes hands', () {
-      final first = MutableFact(true);
-      final input = MutableFact(1);
-      final rule = DerivedFact(
+      final first = Fact(true);
+      final input = Fact(1);
+      final rule = Fact.derived(
         () => input.value > 0 ? 1 : throw StateError('no'),
       );
       // Subscribed in this order, the second reader is updated first.
-      DerivedFact(() => first.value ? 0 : rule.value).subscribed();
-      DerivedFact(() => first.value ? rule.value : 0).subscribed();
+      Fact.derived(() => first.value ? 0 : rule.value).subscribed();
+      Fact.derived(() => first.value ? rule.value : 0).subscribed();
 
       batch(() {
         first.value = false;
@@ -535,8 +548,8 @@ void main() {
     });
 
     test('a recovery is announced even if a batch ends on null', () {
-      final input = MutableFact(1);
-      final rule = DerivedFact<int?>(
+      final input = Fact(1);
+      final rule = Fact<int?>.derived(
         () => switch (input.value) {
           < 0 => throw StateError('negative'),
           0 => null,
@@ -557,8 +570,8 @@ void main() {
     });
 
     test('listeners skip a change that a failure has replaced', () {
-      final input = MutableFact(1);
-      final rule = DerivedFact(
+      final input = Fact(1);
+      final rule = Fact.derived(
         () => input.value > 0 ? input.value : throw StateError('no'),
       );
       final seen = <int>[];
@@ -576,7 +589,7 @@ void main() {
     });
 
     test('a detached rule only throws to its reader', () {
-      final rule = DerivedFact<int>(() => throw StateError('no'));
+      final rule = Fact<int>.derived(() => throw StateError('no'));
       expect(() => rule.value, throwsStateError);
       expect(errors, isEmpty);
     });
@@ -584,7 +597,7 @@ void main() {
 
   group('stream', () {
     test('delivers changes without replay to every subscription', () async {
-      final source = MutableFact(0)..value = 1;
+      final source = Fact(0)..value = 1;
       final first = <int>[];
       final second = <int>[];
       final a = source.stream.listen(first.add);
@@ -603,12 +616,12 @@ void main() {
     });
 
     test('is equal to itself, so a builder does not subscribe again', () {
-      final source = MutableFact(0);
+      final source = Fact(0);
       expect(source.stream, source.stream);
     });
 
     test('holds changes during a pause', () async {
-      final source = MutableFact(0);
+      final source = Fact(0);
       final seen = <int>[];
       final subscription = source.stream.listen(seen.add)..pause();
       source
@@ -622,8 +635,8 @@ void main() {
     });
 
     test('of a derived fact connects it only while subscribed', () async {
-      final source = MutableFact(1);
-      final doubled = DerivedFact(() => source.value * 2);
+      final source = Fact(1);
+      final doubled = Fact.derived(() => source.value * 2);
       final seen = <int>[];
       final subscription = doubled.stream.listen(seen.add);
       expect(source.hasListeners, isTrue);

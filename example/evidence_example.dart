@@ -11,15 +11,15 @@ final class Search with Scope {
 
   final Future<List<String>> Function(String text) _api;
 
-  final query = MutableFact('', label: 'query');
-  final results = MutableFact(const <String>[], label: 'results');
-  final opened = Event<String>(label: 'opened');
+  late final query = fact('', label: 'query');
+  late final results = fact(const <String>[], label: 'results');
+  late final opened = event<String>(label: 'opened');
 
-  late final hasResults = DerivedFact(
+  late final hasResults = derived(
     () => results.value.isNotEmpty,
     label: 'hasResults',
   );
-  late final _requests = own(Pipeline(transformer: restartable()));
+  late final _requests = pipeline(transformer: restartable());
 
   void open(int index) => opened.emit(results.value[index]);
 
@@ -33,7 +33,7 @@ final class Search with Scope {
 
 /// Концепт: кто пользуется приложением.
 final class Session {
-  final user = MutableFact<String?>(null);
+  final user = Fact<String?>(null);
 }
 
 /// Синхронизации. Только здесь концепты встречаются.

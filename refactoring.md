@@ -7,10 +7,10 @@
 >
 > | | Было | Стало |
 > | --- | ---: | ---: |
-> | Строк кода | 3811 | 1321 |
-> | Без `Pipeline` | 3408 | 865 |
-> | Публичных членов `Scope` | 43 | 4 и 11 методов-расширений |
-> | Самая большая библиотека Dart | 2723 строки, 16 файлов | 444 строки, 1 файл |
+> | Строк кода | 3811 | 1358 |
+> | Без `Pipeline` | 3408 | 902 |
+> | Публичных членов `Scope` | 43 | 4, 11 синхронизаций и 4 фабрики |
+> | Самая большая библиотека Dart | 2723 строки, 16 файлов | 461 строк кода, 1 файл |
 >
 > - **Циклы.** На случайных графах с циклами и слушателями старое ядро зависало.
 >   Новое сообщает `CyclicDerivationError`, и правила восстанавливаются, когда
@@ -23,8 +23,11 @@
 > - **Счётчиков версий в ядре нет и быть не должно:** ни версии у факта, ни эпохи
 >   у графа, ни номера вычисления. Правило помнит сами прочитанные значения и
 >   сравнивает их по идентичности. Раздел 4 ниже предлагал версии, это отклонено.
+> - **Публичный тип один: `Fact`.** Фабрики `Fact(v)` и `Fact.derived(f)`
+>   перенаправляют на приватные реализации. `MutableFact` и `DerivedFact` ниже
+>   остались только в тексте исходного плана.
 > - **`Claims` нет.** Вывод из нескольких оснований является обычным
->   `DerivedFact`.
+>   `Fact.derived`.
 > - **`require`** работает как раньше: правило с типом `T?` само становится
 >   `null`. Обёртки `optional` из решения 9 нет.
 > - **Скорость.** Отказ от версий стоит 18-49 % на пересчёте правил, запись и
@@ -35,17 +38,17 @@
 | Было | Стало |
 | --- | --- |
 | `with ScopeMixin`, `mount()`, `scopeLabel` | `with Scope`, конструктор |
-| `scope.source(v)`, `scope.absent<T>()` | `MutableFact(v)`, `MutableFact<T?>(null)` |
-| `scope.derived(f)`, `scope.event<E>()` | `DerivedFact(f)`, `Event<E>()` |
+| `scope.source(v)`, `scope.absent<T>()` | `scope.fact(v)` или `Fact(v)`, `Fact<T?>(null)` |
+| `scope.derived(f)`, `scope.event<E>()` | Без изменений, вне `Scope` `Fact.derived(f)` и `Event<E>()` |
 | `scope.batch(f)` | `batch(f)` |
 | `fact.keepAlive()` | `scope.keepAlive(fact)` |
 | `scope.child()` | `scope.own(Scope())` |
 | `scope.attach(f)` | `scope.onDispose(f)` |
-| `scope.pipeline(transformer: t)` | `scope.own(Pipeline(transformer: t))` |
+| `scope.pipeline(transformer: t)` | Без изменений |
 | `pipeline.dispose()`, `dispose(force: true)` | `pipeline.dispose(force: false)`, `dispose()` |
 | `when(c).effect(enter: a, exit: b)` | `when(c, (active) { a(); active.onDispose(b); })` |
 | `when(c).listen(...)`, `.periodic(...)` | `when(c, (active) => active.listen(...))` |
-| `scope.any()`, `scope.compose(...)`, `prove`, `proveBy` | `DerivedFact(() => isTraining.value \|\| isRecording.value)` |
+| `scope.any()`, `scope.compose(...)`, `prove`, `proveBy` | `Fact.derived(() => isTraining.value \|\| isRecording.value)` |
 | `wait`, `waitForEvent`, `cancelWait`, `key` | `delay`, `listen` или `waitUntil` в дочернем `Scope` |
 | `errorReporter` | `runZonedGuarded` |
 | `redactFromTrace` | Значения скрыты, пока их не раскроет `Inspector(describe: ...)` |

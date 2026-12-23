@@ -1,0 +1,39 @@
+import 'package:evidence/src/event.dart';
+import 'package:evidence/src/fact.dart';
+import 'package:evidence/src/pipeline/pipeline.dart';
+import 'package:evidence/src/scope.dart';
+
+/// Short names for the parts of a controller.
+///
+/// ```dart
+/// final class Cart with Scope {
+///   late final items = fact(const <Item>[]);
+///   late final isEmpty = derived(() => items.value.isEmpty);
+///   late final checkedOut = event<List<Item>>();
+/// }
+/// ```
+///
+/// The fields are `late`, because an initializer cannot use `this` otherwise.
+extension Factories on Scope {
+  /// Creates a [Fact] that starts with [initial].
+  Fact<T> fact<T>(
+    T initial, {
+    String? label,
+    bool Function(T, T)? equality,
+  }) => Fact(initial, label: label, equality: equality);
+
+  /// Creates a [Fact] computed by [compute].
+  Fact<T> derived<T>(
+    T Function() compute, {
+    String? label,
+    bool Function(T, T)? equality,
+  }) => Fact.derived(compute, label: label, equality: equality);
+
+  /// Creates an [Event].
+  Event<E> event<E>({String? label}) => Event(label: label);
+
+  /// Creates a [Pipeline] that this scope disposes.
+  Pipeline pipeline({
+    required EventTransformer<Object?, Object?> transformer,
+  }) => own(Pipeline(transformer: transformer));
+}

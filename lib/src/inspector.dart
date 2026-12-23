@@ -88,8 +88,7 @@ final class Inspector extends Observer {
         _ when isCycle => 'cycle',
         FactFailure(error: MissingFactException(:final label)) =>
           'missing: ${label ?? 'an input'}',
-        _ when fact is MutableFact => 'source',
-        _ => 'derived',
+        _ => fact.isDerived ? 'derived' : 'source',
       },
       causes: causes,
     );

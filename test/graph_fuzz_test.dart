@@ -11,7 +11,7 @@ typedef _Outcome = int?;
 final class _Fuzzer {
   _Fuzzer(int seed, {required this.hasCycles}) : _random = Random(seed) {
     for (var i = 0; i < _sourceCount; i++) {
-      final source = MutableFact(i);
+      final source = Fact(i);
       _state.add(i);
       _sources.add(source);
       _facts.add(source);
@@ -31,7 +31,7 @@ final class _Fuzzer {
       }
 
       _rules.add(rule);
-      _facts.add(DerivedFact(() => rule((index) => _facts[index].value)));
+      _facts.add(Fact.derived(() => rule((index) => _facts[index].value)));
     }
   }
 
@@ -40,7 +40,7 @@ final class _Fuzzer {
   final bool hasCycles;
   final Random _random;
   final _state = <int>[];
-  final _sources = <MutableFact<int>>[];
+  final _sources = <Fact<int>>[];
   final _facts = <Fact<int>>[];
   final _rules = <int Function(int Function(int index) read)>[];
   final _listeners = <int, void Function()>{};
