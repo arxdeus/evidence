@@ -4,7 +4,6 @@ import 'dart:math';
 import 'package:evidence/src/event.dart';
 import 'package:evidence/src/fact.dart';
 import 'package:evidence/src/observer.dart';
-import 'package:evidence/src/require.dart';
 
 /// Records changes and explains where values come from.
 ///
@@ -33,7 +32,7 @@ final class Inspector extends Observer {
   final String Function(Object source, Object? value) describe;
 
   final _trace = ListQueue<TraceEntry>();
-  final _sources = <WeakReference<Object>>[];
+  final _facts = <WeakReference<Fact<Object?>>>[];
   int _cleanupLength = 64;
 
   /// The shape of [value], which is safe to send in an error report.
@@ -59,12 +58,9 @@ final class Inspector extends Observer {
   /// Forgets [trace], for example when another user signs in.
   void clearTrace() => _trace.clear();
 
-  /// The facts and events that have not been collected yet, oldest first.
-  Iterable<Object> get sources =>
-      _sources.map((reference) => reference.target).nonNulls;
-
-  /// The facts among [sources].
-  Iterable<Fact<Object?>> get facts => sources.whereType<Fact<Object?>>();
+  /// The facts that have not been collected yet, oldest first.
+  Iterable<Fact<Object?>> get facts =>
+      _facts.map((reference) => reference.target).whereType<Fact<Object?>>();
 
   /// The rules that have read [fact].
   Iterable<Fact<Object?>> dependentsOf(Fact<Object?> fact) =>
@@ -128,11 +124,12 @@ final class Inspector extends Observer {
 
   @override
   void created(Object source) {
-    if (_sources.length >= _cleanupLength) {
-      _sources.removeWhere((reference) => reference.target == null);
-      _cleanupLength = max(64, _sources.length * 2);
+    if (source is! Fact<Object?>) return;
+    if (_facts.length >= _cleanupLength) {
+      _facts.removeWhere((reference) => reference.target == null);
+      _cleanupLength = max(64, _facts.length * 2);
     }
-    _sources.add(WeakReference(source));
+    _facts.add(WeakReference(source));
   }
 
   @override

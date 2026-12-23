@@ -1,5 +1,6 @@
 import 'package:evidence/evidence.dart';
 import 'package:evidence/inspector.dart';
+import 'package:evidence/src/fact.dart' show FactGraph;
 
 import 'support.dart';
 
@@ -45,18 +46,6 @@ void main() {
       final broken = DerivedFact<int>(() => throw StateError('no'));
       expect(inspector.explain(broken).value, 'failed: Bad state: no');
       expect(errors, isEmpty);
-    });
-
-    test('lists every ground of a conclusion', () {
-      final awake = Claims.any(label: 'awake');
-      Scope()
-        ..prove(awake, MutableFact(true, label: 'manual'))
-        ..prove(awake, DerivedFact(() => false, label: 'recording'));
-      final explanation = inspector.explain(awake.conclusion);
-      expect(
-        [for (final cause in explanation.causes.skip(1)) '$cause'.trimRight()],
-        ['manual = true (source)', 'recording = false (derived)'],
-      );
     });
 
     test('stops at a cycle', () {

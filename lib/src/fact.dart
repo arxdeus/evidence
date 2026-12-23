@@ -6,15 +6,15 @@ import 'package:listen/listen.dart';
 
 // How a change travels:
 //
-// 1. A write raises the version of its fact and the epoch of the graph, marks
-//    the subscribed rules below as dirty and queues the fact for its listeners.
-// 2. The graph settles: it recomputes dirty rules and then calls listeners, so
-//    they never see a mix of old and new values.
-// 3. A rule compares the versions of its inputs with those it has seen and runs
-//    only if one of them differs.
+// 1. A write marks the subscribed rules below as stale and queues the fact for
+//    its listeners.
+// 2. The graph settles: it checks stale rules and then calls listeners, so they
+//    never see a mix of old and new values.
+// 3. A rule compares the outcomes of its inputs with those it has read and runs
+//    only if one of them is another object.
 //
-// A rule without subscribers is not in the lists of its inputs. It compares
-// versions on read, at most once per epoch.
+// A rule without subscribers is not in the lists of its inputs, so nobody tells
+// it about writes. It checks its inputs on read, once per outermost read.
 
 /// A piece of state: written directly or computed from other facts.
 ///
@@ -32,11 +32,8 @@ sealed class Fact<T> implements ValueListenable<T> {
 
   late T _value;
 
-  /// Grows with every new outcome.
-  int _version = 0;
-
-  /// The evaluation that has already recorded this fact as an input.
-  int _recordedBy = 0;
+  /// The running rule that has already recorded this fact as an input.
+  DerivedFact<Object?>? _recordedBy;
 
   _Edge? _dependents;
 
@@ -54,6 +51,13 @@ sealed class Fact<T> implements ValueListenable<T> {
   );
 
   FactFailure? get _failure => null;
+
+  /// Stands for the value if a custom equality decides what counts as a change:
+  /// it may publish the same object again.
+  Object? _token;
+
+  /// Identifies what a rule sees when it reads this fact.
+  Object? get _outcome => _equality == null ? _value : _token;
 
   /// Whether listeners or subscribed rules depend on this fact.
   bool get hasListeners => _dependents != null || _listeners != null;
@@ -79,10 +83,15 @@ sealed class Fact<T> implements ValueListenable<T> {
   @override
   void addListener(void Function() listener) {
     final isFirst = !hasListeners;
-    // A change from before the subscription is not news.
-    if (isFirst) _refresh();
-    _listeners = [...?_listeners, listener];
-    if (isFirst) _activate();
+    final isOutermost = _graph.beginRead();
+    try {
+      // A change from before the subscription is not news.
+      if (isFirst) _refresh();
+      _listeners = [...?_listeners, listener];
+      if (isFirst) _activate();
+    } finally {
+      if (isOutermost) _graph.endRead();
+    }
   }
 
   /// Removes [listener]. A change that is being delivered still reaches it.
@@ -145,7 +154,7 @@ sealed class Fact<T> implements ValueListenable<T> {
 
   /// Publishes the outcome that has replaced [before].
   void _publish(Object? before) {
-    _version++;
+    if (_equality != null) _token = Object();
     Observer.current?.changed(this, before, _failure ?? _value);
     if (_listeners == null || _isPending) return;
     _isPending = true;
@@ -203,7 +212,7 @@ final class MutableFact<T> extends Fact<T> {
     if (_isSame(_value, next)) return;
     final before = _value;
     _value = next;
-    graph.epoch++;
+    graph.expireDetached();
     _publish(before);
     _invalidateDependents();
     graph.settle();
@@ -237,12 +246,18 @@ final class DerivedFact<T> extends Fact<T> {
   /// The input read last by the running evaluation.
   _Edge? _cursor;
 
-  int _checkedAt = -1;
+  bool _isComputed = false;
 
   /// Whether the inputs report their changes to this rule.
   bool _isSubscribed = false;
-  bool _isDirty = false;
+
+  /// Whether the outcome needs no check: until an input changes or, without a
+  /// subscription, until the outermost read ends.
+  bool _isFresh = false;
   bool _isRunning = false;
+
+  @override
+  Object? get _outcome => _isRunning ? _unknown : _failure ?? super._outcome;
 
   @override
   @pragma('vm:prefer-inline')
@@ -261,7 +276,7 @@ final class DerivedFact<T> extends Fact<T> {
   void _activate() {
     if (_isSubscribed) return;
     _refresh();
-    _isDirty = false;
+    _isFresh = true;
     _isSubscribed = true;
     for (var edge = _inputs; edge != null; edge = edge.nextInput) {
       edge.source._attach(edge);
@@ -274,6 +289,7 @@ final class DerivedFact<T> extends Fact<T> {
   void _deactivate() {
     if (!_isSubscribed) return;
     _isSubscribed = false;
+    _isFresh = false;
     for (var edge = _inputs; edge != null; edge = edge.nextInput) {
       edge.source._detach(edge);
     }
@@ -281,57 +297,67 @@ final class DerivedFact<T> extends Fact<T> {
 
   /// Schedules a check of this rule and of everything that depends on it.
   void _invalidate() {
-    if (_isDirty) return;
-    _isDirty = true;
-    _graph.dirty.add(this);
+    if (!_isFresh) return;
+    _isFresh = false;
+    _graph.stale.add(this);
     _invalidateDependents();
   }
 
   @override
   void _refresh() {
-    final epoch = _graph.epoch;
-    if (_isRunning || _checkedAt == epoch) return;
-    if (_isSubscribed && !_isDirty) return;
+    if (_isFresh || _isRunning) return;
+    final graph = _graph;
+    final isOutermost = graph.beginRead();
+    if (!_isSubscribed) graph.detached.add(this);
+    // A write during the check makes this rule stale again.
+    _isFresh = true;
     _isRunning = true;
-    if (_version == 0 || _hasNewInputs()) _evaluate();
-    _isRunning = false;
-    _isDirty = false;
-    _checkedAt = epoch;
+    try {
+      if (!_isComputed || _hasNewInputs()) _evaluate();
+    } finally {
+      _isRunning = false;
+      if (isOutermost) graph.endRead();
+    }
   }
 
   bool _hasNewInputs() {
     for (var edge = _inputs; edge != null; edge = edge.nextInput) {
-      final source = edge.source;
-      // The last evaluation found a cycle. Only the next one can tell whether
-      // it is still there.
-      if (source is DerivedFact && source._isRunning) return true;
-      source._refresh();
-      if (source._version != edge.version) return true;
+      final outcome = (edge.source.._refresh())._outcome;
+      // In a cycle only the next evaluation can tell whether it is still there.
+      if (identical(outcome, _unknown)) return true;
+      if (!identical(outcome, edge.outcome)) return true;
     }
     return false;
   }
 
   void _evaluate() {
-    final (reader, run) = (_graph.reader, _graph.run);
+    final reader = _graph.reader;
     _graph.reader = this;
-    _graph.run = ++_graph.runs;
     _cursor = null;
     try {
-      _commit(_compute());
+      _commit(_computeOrAbsent());
     } on Object catch (error, stack) {
       _fail(_inputFailure(error) ?? FactFailure._(error, stack));
     } finally {
       _graph.reader = reader;
-      _graph.run = run;
-      _dropUnread();
+      _finishInputs();
+    }
+  }
+
+  T _computeOrAbsent() {
+    try {
+      return _compute();
+    } on MissingFactException {
+      if (null case final T absent) return absent;
+      rethrow;
     }
   }
 
   void _commit(T next) {
     final failure = _failure;
-    if (_version == 0) {
+    if (!_isComputed) {
       _value = next;
-      _version = 1;
+      _isComputed = true;
     } else if (failure != null) {
       _failure = null;
       _value = next;
@@ -344,12 +370,12 @@ final class DerivedFact<T> extends Fact<T> {
   }
 
   void _fail(FactFailure failure) {
-    final Object? before = _version == 0 ? null : _failure ?? _value;
+    final before = _isComputed ? _failure ?? _value : null;
     _failure = failure;
-    if (_version == 0) {
-      _version = 1;
-    } else {
+    if (_isComputed) {
       _publish(before);
+    } else {
+      _isComputed = true;
     }
   }
 
@@ -378,18 +404,17 @@ final class DerivedFact<T> extends Fact<T> {
   /// the last read are dropped in the end.
   @pragma('vm:prefer-inline')
   void _record(Fact<Object?> source) {
-    final run = _graph.run;
-    if (source._recordedBy == run) return;
-    source._recordedBy = run;
+    if (identical(source._recordedBy, this)) return;
+    source._recordedBy = this;
 
     final cursor = _cursor;
     final next = cursor == null ? _inputs : cursor.nextInput;
     if (next != null && identical(next.source, source)) {
-      next.version = source._version;
+      next.outcome = source._outcome;
       _cursor = next;
       return;
     }
-    final edge = _Edge(source, this, source._version)..nextInput = next;
+    final edge = _Edge(source, this, source._outcome)..nextInput = next;
     _cursor = edge;
     if (cursor == null) {
       _inputs = edge;
@@ -399,7 +424,11 @@ final class DerivedFact<T> extends Fact<T> {
     if (_isSubscribed) source._attach(edge);
   }
 
-  void _dropUnread() {
+  void _finishInputs() {
+    for (var edge = _inputs; edge != null; edge = edge.nextInput) {
+      final source = edge.source;
+      if (identical(source._recordedBy, this)) source._recordedBy = null;
+    }
     final cursor = _cursor;
     var unread = _inputs;
     if (cursor == null) {
@@ -420,11 +449,12 @@ final class DerivedFact<T> extends Fact<T> {
 ///
 /// Reads see each write at once. An error does not undo the earlier writes.
 R batch<R>(R Function() action) {
-  _graph.depth++;
+  if (_graph.isHeld) return action();
+  _graph.isHeld = true;
   try {
     return action();
   } finally {
-    _graph.depth--;
+    _graph.isHeld = false;
     _graph.settle();
   }
 }
@@ -438,6 +468,25 @@ R untracked<R>(R Function() read) {
   } finally {
     _graph.reader = reader;
   }
+}
+
+/// Returns the value of [fact], or ends the current rule if it is `null`.
+///
+/// A rule with a nullable type then becomes `null` itself. Any other rule fails
+/// with a [MissingFactException].
+T require<T extends Object>(Fact<T?> fact) =>
+    fact.value ?? (throw MissingFactException(fact.label));
+
+/// A fact passed to [require] has no value.
+final class MissingFactException implements Exception {
+  /// Creates an exception for the fact named [label].
+  const MissingFactException(this.label);
+
+  /// The label of the missing fact.
+  final String? label;
+
+  @override
+  String toString() => 'Missing required fact ${label ?? 'without a label'}';
 }
 
 /// The error of a rule, which takes the place of its value.
@@ -484,7 +533,10 @@ extension FactGraph on Fact<Object?> {
   }
 
   /// Whether [lastOutcome] exists.
-  bool get isComputed => this is MutableFact || _version > 0;
+  bool get isComputed => switch (this) {
+    MutableFact() => true,
+    final DerivedFact<Object?> rule => rule._isComputed,
+  };
 
   /// Whether the graph keeps [lastOutcome] up to date.
   bool get isCurrent => switch (this) {
@@ -508,13 +560,13 @@ extension FactGraph on Fact<Object?> {
 /// Belongs to the inputs of [target] and, while that has subscribers, also to
 /// the dependents of [source].
 final class _Edge {
-  _Edge(this.source, this.target, this.version);
+  _Edge(this.source, this.target, this.outcome);
 
   final Fact<Object?> source;
   final DerivedFact<Object?> target;
 
-  /// The version of [source] that [target] has seen.
-  int version;
+  /// The outcome of [source] that [target] has read.
+  Object? outcome;
 
   /// Whether this edge is among the dependents of [source].
   bool isAttached = false;
@@ -526,31 +578,53 @@ final class _Edge {
 
 /// The state shared by all facts of an isolate.
 final class _Graph {
-  final dirty = ListQueue<DerivedFact<Object?>>();
+  /// The subscribed rules to check.
+  final stale = ListQueue<DerivedFact<Object?>>();
+
+  /// The facts with listeners to call.
   final changed = ListQueue<Fact<Object?>>();
 
-  /// Grows with every write.
-  int epoch = 0;
+  /// The rules without subscribers that the current read has checked.
+  final detached = <DerivedFact<Object?>>[];
 
-  /// How many batches are open.
-  int depth = 0;
+  /// Whether listeners wait for the end of a batch or of a delivery.
+  bool isHeld = false;
+
+  bool _isReading = false;
 
   /// The rule whose reads are recorded.
   DerivedFact<Object?>? reader;
 
-  /// The current evaluation, and how many there have been.
-  int run = 0;
-  int runs = 0;
+  /// Lets rules without subscribers be checked once until [endRead].
+  ///
+  /// Returns whether the caller has to call it.
+  bool beginRead() {
+    if (_isReading) return false;
+    return _isReading = true;
+  }
 
-  /// Updates rules and then calls listeners, unless a batch is open.
+  void endRead() {
+    _isReading = false;
+    expireDetached();
+  }
+
+  /// Makes the rules without subscribers check their inputs again.
+  void expireDetached() {
+    if (detached.isEmpty) return;
+    for (final rule in detached) {
+      if (!rule._isSubscribed) rule._isFresh = false;
+    }
+    detached.clear();
+  }
+
+  /// Checks rules and then calls listeners, unless a batch is open.
   void settle() {
-    if (depth > 0) return;
-    if (dirty.isEmpty && changed.isEmpty) return;
-    depth++;
+    if (isHeld || (stale.isEmpty && changed.isEmpty)) return;
+    isHeld = true;
     while (true) {
       try {
-        if (dirty.isNotEmpty) {
-          _update(dirty.removeFirst());
+        if (stale.isNotEmpty) {
+          _update(stale.removeFirst());
         } else if (changed.isNotEmpty) {
           changed.removeFirst()._notify();
         } else {
@@ -560,7 +634,7 @@ final class _Graph {
         Zone.current.handleUncaughtError(error, stack);
       }
     }
-    depth--;
+    isHeld = false;
   }
 
   void _update(DerivedFact<Object?> fact) {
@@ -572,3 +646,6 @@ final class _Graph {
 }
 
 final _graph = _Graph();
+
+/// The outcome of a rule that is running. Differs from every real one.
+final _unknown = Object();

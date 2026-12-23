@@ -41,14 +41,12 @@ void main(List<String> args) {
   final selector = MutableFact(0);
   final inputs = List.generate(8, MutableFact.new);
   final selected = DerivedFact(() => inputs[selector.value % 8].value);
-  scope.own(Scope()).keepAlive(selected);
+  final selection = scope.own(Scope())..keepAlive(selected);
   _measure('switch input', () {
     selector.value++;
     return selected.value;
   });
-  for (final item in scope.owned.whereType<Scope>()) {
-    item.dispose();
-  }
+  selection.dispose();
   final total = DerivedFact(() {
     var result = 0;
     for (final source in inputs) {

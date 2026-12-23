@@ -1,5 +1,5 @@
 import 'package:evidence/evidence.dart';
-import 'package:evidence/inspector.dart' show FactGraph;
+import 'package:evidence/src/fact.dart' show FactGraph;
 
 import 'support.dart';
 
@@ -117,6 +117,17 @@ void main() {
       items.add(1);
       source.value = items;
       expect((length.value, calls), (1, 1));
+    });
+
+    test('shows the same object to a rule without subscribers', () {
+      final items = <int>[];
+      final source = MutableFact(items, equality: (_, _) => false);
+      final length = DerivedFact(() => source.value.length)..value;
+      items.add(1);
+      source
+        ..value = const []
+        ..value = items;
+      expect(length.value, 1);
     });
   });
 
@@ -293,6 +304,40 @@ void main() {
       expect(source.hasListeners, isFalse);
     });
 
+    test('check a shared input once per read', () {
+      final source = MutableFact(1);
+      var evaluations = 0;
+      Fact<int> rule = source;
+      for (var i = 0; i < 40; i++) {
+        final input = rule;
+        rule = DerivedFact(() {
+          evaluations++;
+          return (input.value + input.value) % 7 + (input.value & 1);
+        });
+      }
+      // Without a mark each level would double the work.
+      final last = DerivedFact(() => rule.value + source.value);
+      last.value;
+      expect(evaluations, 40);
+      last
+        ..value
+        ..subscribed();
+      expect(evaluations, 40);
+    });
+
+    test('do not run if the inputs are back to what they were', () {
+      final source = MutableFact(1);
+      var evaluations = 0;
+      final next = DerivedFact(() {
+        evaluations++;
+        return source.value + 1;
+      })..value;
+      source
+        ..value = 2
+        ..value = 1;
+      expect((next.value, evaluations), (2, 1));
+    });
+
     test('are cached with their failure until an input changes', () {
       final source = MutableFact(0);
       var evaluations = 0;
@@ -407,7 +452,7 @@ void main() {
 
         expect(() => a.value, throwsA(isA<CyclicDerivationError>()));
         expect(() => b.value, throwsA(isA<CyclicDerivationError>()));
-        MutableFact(0).value = 1; // An unrelated write starts a new epoch.
+        MutableFact(0).value = 1; // An unrelated write changes nothing.
         expect(() => b.value, throwsA(isA<CyclicDerivationError>()));
 
         isCyclic.value = false;

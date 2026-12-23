@@ -1,4 +1,5 @@
 import 'package:evidence/evidence.dart';
+import 'package:evidence/src/scope.dart' show OwnedItems;
 
 import 'support.dart';
 
@@ -63,16 +64,6 @@ void main() {
         [isStateError, isStateError],
       ],
     );
-  });
-
-  test('a callback can run earlier, and then leaves the scope', () {
-    final link = scope.onDispose(() => log.add('released'));
-    link
-      ..dispose()
-      ..dispose();
-    expect(scope.owned, isEmpty);
-    scope.dispose();
-    expect(log, ['released']);
   });
 
   group('own', () {

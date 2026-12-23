@@ -34,9 +34,6 @@ mixin class Scope implements Disposable {
   /// Whether this lifetime has ended.
   bool get isDisposed => _isDisposed;
 
-  /// What this scope would end now, oldest first.
-  List<Disposable> get owned => [...?_owned];
-
   /// Ties [item] to this scope and returns it.
   ///
   /// A scope that has ended ends [item] at once. A scope passed as [item]
@@ -55,9 +52,8 @@ mixin class Scope implements Disposable {
     return item;
   }
 
-  /// Runs [release] when this scope ends or the result is disposed, whichever
-  /// comes first.
-  Disposable onDispose(void Function() release) => own(_Release(this, release));
+  /// Runs [release] when this scope ends.
+  void onDispose(void Function() release) => own(Release(this, release));
 
   /// Ends this scope and everything it owns.
   ///
@@ -71,7 +67,7 @@ mixin class Scope implements Disposable {
     if (_isDisposed) return;
     _isDisposed = true;
     _leaveParent();
-    final items = owned.reversed;
+    final items = [...?_owned].reversed;
     _owned = null;
     items.forEach(_end);
   }
@@ -92,8 +88,10 @@ mixin class Scope implements Disposable {
   }
 }
 
-final class _Release implements Disposable {
-  _Release(this._scope, this._callback);
+/// A callback that can also run and leave its scope earlier.
+final class Release implements Disposable {
+  /// Creates a callback that [_scope] has to own.
+  Release(this._scope, this._callback);
 
   final Scope _scope;
   void Function()? _callback;
@@ -105,4 +103,10 @@ final class _Release implements Disposable {
     _scope._owned?.remove(this);
     callback?.call();
   }
+}
+
+/// What a scope would end now, for tests.
+extension OwnedItems on Scope {
+  /// The owned items, oldest first.
+  List<Disposable> get owned => [...?_owned];
 }

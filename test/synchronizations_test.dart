@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:evidence/evidence.dart';
+import 'package:evidence/src/scope.dart' show OwnedItems;
 
 import 'support.dart';
 
@@ -323,10 +324,8 @@ void main() {
   });
 
   group('timers', () {
-    test('leave the scope when they fire or are disposed', () async {
-      scope
-        ..periodic(_day, () {}).dispose()
-        ..delay(Duration.zero, () => log.add('fired'));
+    test('leave the scope when they fire', () async {
+      scope.delay(Duration.zero, () => log.add('fired'));
       await turn();
       expect(
         [log, scope.owned],
@@ -388,68 +387,11 @@ void main() {
     });
   });
 
-  group('claims', () {
-    test('combine grounds until each is withdrawn', () {
-      final total = Claims<int>(
-        empty: 0,
-        combine: (values) => values.reduce((a, b) => a + b),
-      );
-      total.conclusion.addListener(() => log.add(total.conclusion.value));
-      final input = MutableFact<int?>(null);
-      final one = Scope()..prove(total, MutableFact(1));
-      final two = Scope()..prove(total, DerivedFact(() => input.value));
-      input.value = 2;
-      one.dispose();
-      two.dispose();
-      expect(
-        [log, input.hasListeners],
-        [
-          [1, 3, 2, 0],
-          false,
-        ],
-      );
-    });
-
-    test('count one ground of two scopes twice', () {
-      final awake = Claims.any();
-      final ground = MutableFact(true);
-      final one = Scope()..prove(awake, ground);
-      scope.prove(awake, ground);
-      one.dispose();
-      expect(awake.conclusion.value, isTrue);
-      scope.dispose();
-      expect(awake.conclusion.value, isFalse);
-    });
-
-    test('are withdrawn if a listener ends the scope', () {
-      final awake = Claims.any();
-      awake.conclusion.addListener(() {
-        if (awake.conclusion.value) scope.dispose();
-      });
-      scope.prove(awake, MutableFact(true));
-      expect((scope.isDisposed, awake.conclusion.value), (true, false));
-    });
-
-    test('fail together with one of their grounds', () {
-      final input = MutableFact(0);
-      final any = Claims.any();
-      scope
-        ..prove(any, MutableFact(true))
-        ..keepAlive(any.conclusion);
-      final branch = Scope()
-        ..prove(any, DerivedFact(() => 1 ~/ input.value > 0));
-      expect(() => any.conclusion.value, throwsUnsupportedError);
-      expect(errors, hasLength(1));
-      branch.dispose();
-      expect((any.conclusion.value, input.hasListeners), (true, false));
-    });
-  });
-
   group('require', () {
-    test('makes an optional rule absent', () {
+    test('makes a nullable rule absent', () {
       final input = MutableFact<int?>(null);
-      final next = DerivedFact(optional(() => require(input) + 1));
-      final last = DerivedFact(optional(() => require(next) + 1)).subscribed();
+      final next = DerivedFact<int?>(() => require(input) + 1);
+      final last = DerivedFact<int?>(() => require(next) + 1).subscribed();
       expect((next.value, last.value), (null, null));
       input.value = 1;
       expect(last.value, 3);
