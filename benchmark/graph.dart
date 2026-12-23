@@ -1,6 +1,6 @@
 // Compile with `dart compile exe benchmark/graph.dart -o build/graph`.
-// Run without arguments for throughput, or with `pairs` or `scopes` in a
-// fresh process for a coarse resident-memory comparison on the same host.
+// Run without arguments for throughput, or with `pairs`, `kept` or `scopes` in
+// a fresh process for a coarse resident-memory comparison on the same host.
 import 'dart:io';
 
 import 'package:evidence/evidence.dart';
@@ -106,14 +106,24 @@ void _measure(String name, int Function() step) {
   stdout.writeln('$name: ${ns.toStringAsFixed(1)} ns/op ($checksum)');
 }
 
+DerivedFact<int> _pair(int i) {
+  final a = MutableFact(i);
+  final b = MutableFact(1);
+  return DerivedFact(() => a.value + b.value);
+}
+
+void _ignore() {}
+
 void _memory(String kind) {
   const count = 150000;
   final scope = Scope();
   final objects = switch (kind) {
-    'pairs' => List<Object>.generate(count, (i) {
-      final a = MutableFact(i);
-      final b = MutableFact(1);
-      final sum = DerivedFact(() => a.value + b.value);
+    'pairs' => List<Object>.generate(
+      count,
+      (i) => _pair(i)..addListener(_ignore),
+    ),
+    'kept' => List<Object>.generate(count, (i) {
+      final sum = _pair(i);
       scope.keepAlive(sum);
       return sum;
     }),

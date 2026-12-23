@@ -1,5 +1,52 @@
 # План рефакторинга evidence
 
+> **Выполнено.** Все этапы пройдены, варианты из таблицы решений приняты.
+> Текущее устройство описано в [concept.md](concept.md), ниже остаётся анализ
+> исходного состояния. Итог и отличия от плана собраны в этом блоке.
+>
+> | | Было | Стало |
+> | --- | ---: | ---: |
+> | Строк кода | 3811 | 1320 |
+> | Без `Pipeline` | 3408 | 863 |
+> | Публичных членов `Scope` | 43 | 5 и 12 методов-расширений |
+> | Самая большая библиотека Dart | 2723 строки, 16 файлов | 397 строк, 1 файл |
+>
+> - **Циклы.** На случайных графах с циклами и слушателями старое ядро зависало.
+>   Новое сообщает `CyclicDerivationError`, и правила восстанавливаются, когда
+>   цикл разорван. Финальный фазз на 20 000 таких графов нашёл и в новом ядре
+>   переполнение стека при подписке. Оно исправлено, зерно 4121 осталось в тестах.
+> - **Инспектор** занял 180 строк. Список фактов по областям, `bindings` и
+>   `usage` не перенесены: факты больше не принадлежат `Scope`.
+> - **`onChange`** больше не имеет `fireImmediately`: обработчик можно вызвать
+>   напрямую. Прошлое значение теперь есть всегда.
+> - **Скорость.** Подсказки инлайнинга вернули 8-25 %, см.
+>   [benchmark/README.md](benchmark/README.md). Заметно хуже плана две строки:
+>   жизнь `Scope` с реакцией, 275 нс вместо 222 (раньше 258), и память правил,
+>   которые держит `keepAlive`, 165 МБ вместо 126 (раньше 95).
+
+## Как перенести код
+
+| Было | Стало |
+| --- | --- |
+| `with ScopeMixin`, `mount()`, `scopeLabel` | `with Scope`, конструктор |
+| `scope.source(v)`, `scope.absent<T>()` | `MutableFact(v)`, `MutableFact<T?>(null)` |
+| `scope.derived(f)`, `scope.event<E>()` | `DerivedFact(f)`, `Event<E>()` |
+| `scope.batch(f)` | `batch(f)` |
+| `fact.keepAlive()` | `scope.keepAlive(fact)` |
+| `scope.child()` | `scope.own(Scope())` |
+| `scope.attach(f)` | `scope.onDispose(f)` |
+| `scope.pipeline(transformer: t)` | `scope.own(Pipeline(transformer: t))` |
+| `pipeline.dispose()`, `dispose(force: true)` | `pipeline.close()`, `dispose()` |
+| `when(c).effect(enter: a, exit: b)` | `when(c, (active) { a(); active.onDispose(b); })` |
+| `when(c).listen(...)`, `.periodic(...)` | `when(c, (active) => active.listen(...))` |
+| `scope.compose(...)`, `scope.any()` | `Claims(...)`, `Claims.any()` |
+| `prove(fact, true)`, `proveBy(fact, f)` | `prove(claims, MutableFact(true))`, `prove(claims, DerivedFact(f))` |
+| `require` в правиле с `T?` | `DerivedFact(optional(() => ...))` |
+| `wait`, `waitForEvent`, `cancelWait`, `key` | `delay`, `listen` или `waitUntil` в дочернем `Scope` |
+| `errorReporter` | `runZonedGuarded` |
+| `redactFromTrace` | Значения скрыты, пока их не раскроет `Inspector(describe: ...)` |
+| `scope.inspect()`, `fact.explain()`, `errorReport()` | `Inspector.explain(fact)`, `Inspector.report()` |
+
 Анализ сделан на `6acf895`. Числа получены запуском тестов, бенчмарка и
 прототипа, а не оценкой на глаз. Прототип написан отдельно, в репозиторий он не
 входит.
