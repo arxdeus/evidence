@@ -57,10 +57,10 @@ void main() {
       stream.add(1);
       await stream.close();
       expect(
-        [log, scope.owned],
+        [log, scope.ownedCount],
         [
           [1, 'done'],
-          isEmpty,
+          0,
         ],
       );
     });
@@ -107,7 +107,7 @@ void main() {
     stream.add(1);
     expect(target.value, 'n1');
     await stream.close();
-    expect([target.value, scope.owned], ['done', isEmpty]);
+    expect([target.value, scope.ownedCount], ['done', 0]);
   });
 
   test('watch turns an external value into a fact', () {
@@ -328,10 +328,10 @@ void main() {
       scope.delay(Duration.zero, () => log.add('fired'));
       await turn();
       expect(
-        [log, scope.owned],
+        [log, scope.ownedCount],
         [
           ['fired'],
-          isEmpty,
+          0,
         ],
       );
     });
@@ -348,7 +348,7 @@ void main() {
   });
 
   group('waitUntil', () {
-    tearDown(() => expect(scope.owned, isEmpty));
+    tearDown(() => expect(scope.ownedCount, 0));
 
     test('matches the current or a later value', () async {
       final source = Fact(1);

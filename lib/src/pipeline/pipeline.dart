@@ -1,8 +1,8 @@
 import 'dart:async';
 import 'dart:collection';
 
-import 'package:evidence/src/pipeline/base_subscription.dart';
 import 'package:evidence/src/scope.dart';
+import 'package:evidence/src/subscription.dart';
 
 part 'task_queue.dart';
 

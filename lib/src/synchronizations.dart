@@ -32,26 +32,17 @@ extension Synchronizations on Scope {
     void Function()? onDone,
   }) {
     if (isDisposed) return;
-    // A synchronous stream may emit, finish or end this scope before `listen`
-    // returns, so the release exists before the subscription.
-    StreamSubscription<T>? subscription;
-    final link = own(
-      Release(this, () => unawaited(subscription?.cancel())),
-    );
-    final opened = stream.listen(
-      (data) {
-        if (!isDisposed) onData(data);
-      },
+    final link = _Subscribed(onData, onDone)..join(this);
+    final subscription = stream.listen(
+      link.handleData,
       onError: onError,
-      onDone: () {
-        link.dispose();
-        if (!isDisposed) onDone?.call();
-      },
+      onDone: link.handleDone,
     );
+    // A synchronous stream may have ended this scope before `listen` returned.
     if (isDisposed) {
-      unawaited(opened.cancel());
+      unawaited(subscription.cancel());
     } else {
-      subscription = opened;
+      link.subscription = subscription;
     }
   }
 
@@ -159,10 +150,10 @@ extension Synchronizations on Scope {
     if (isDisposed) return;
     late final Release link;
     final timer = Timer(duration, () {
-      link.dispose();
+      link.leave();
       callback();
     });
-    link = own(Release(this, timer.cancel));
+    link = Release(timer.cancel)..join(this);
   }
 
   /// Waits until the value of [source] satisfies [test], starting with the
@@ -201,10 +192,43 @@ extension Synchronizations on Scope {
   void _observe(ValueListenable<Object?> source, void Function() listener) {
     if (isDisposed) return;
     source.addListener(listener);
-    onDispose(() => source.removeListener(listener));
+    _Observed(source, listener).join(this);
   }
 
   /// Whether [source] is a failed rule, which reports its error by itself.
   static bool _hasFailed(ValueListenable<Object?> source) =>
       source is FactNode<Object?> && source.outcome is FactFailure;
+}
+
+final class _Observed extends Link {
+  _Observed(this._source, this._listener);
+
+  final ValueListenable<Object?> _source;
+  final void Function() _listener;
+
+  @override
+  void end() => _source.removeListener(_listener);
+}
+
+final class _Subscribed<T> extends Link {
+  _Subscribed(this._onData, this._onDone);
+
+  final void Function(T data) _onData;
+  final void Function()? _onDone;
+
+  /// Missing until `listen` returns.
+  StreamSubscription<T>? subscription;
+
+  void handleData(T data) {
+    if (isActive) _onData(data);
+  }
+
+  void handleDone() {
+    if (!isActive) return;
+    leave();
+    _onDone?.call();
+  }
+
+  @override
+  void end() => unawaited(subscription?.cancel());
 }

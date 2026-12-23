@@ -253,7 +253,7 @@ final class _QueuedTasksSubscription with BaseSubscription<Object?> {
   @override
   Future<void> cancel() {
     _isClosed = true;
-    return Future<void>.value();
+    return canceled;
   }
 }
 
