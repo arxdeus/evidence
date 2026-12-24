@@ -1,7 +1,12 @@
 name: evidence
-description: Independent facts and events, and scoped synchronizations between them.
-version: 0.1.0
-publish_to: none
+description: Reactive state for Dart with writable facts, derived values, events, scoped subscriptions and async pipelines.
+version: 1.0.0
+repository: https://github.com/arxdeus/evidence
+issue_tracker: https://github.com/arxdeus/evidence/issues
+topics:
+  - reactive-programming
+  - state-management
+  - events
 
 environment:
   sdk: ^3.11.0
