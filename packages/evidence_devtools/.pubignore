@@ -1,0 +1,6 @@
+/.dart_tool/
+/build/
+/coverage/
+/pubspec.lock
+# The benchmark uses a fixture from the monorepo.
+/benchmark/

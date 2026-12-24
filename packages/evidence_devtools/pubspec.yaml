@@ -1,14 +1,19 @@
 name: evidence_devtools
-description: The Evidence tab of DevTools and the recorder behind its timeline.
-version: 0.1.0
-publish_to: none
+description: Inspect Evidence facts, dependency graphs, scopes, events and a timeline of state changes in Dart and Flutter DevTools.
+version: 1.0.0
+repository: https://github.com/arxdeus/evidence/tree/main/packages/evidence_devtools
+issue_tracker: https://github.com/arxdeus/evidence/issues
+topics:
+  - devtools-extension
+  - debugging
+  - state-management
 
 environment:
   sdk: ^3.11.0
 
 dependencies:
-  evidence:
-    path: ../..
+  # The tab reads internal fields of evidence.
+  evidence: '>=1.0.0 <1.1.0'
 
 dev_dependencies:
   arxdeus_lints: ^1.0.0

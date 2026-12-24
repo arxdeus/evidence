@@ -1,7 +1,7 @@
 # evidence_flutter_inspector
 
-An inspector inside the app: tap any widget and see the facts of
-[evidence](../..) behind it.
+Tap a widget in your running Flutter app to see which
+[evidence](https://pub.dev/packages/evidence) facts it listens to and why their values changed.
 
 - **Facts** that the widget, the widgets inside it and the ones above it listen
   to, with the reason for each value.
@@ -12,15 +12,37 @@ An inspector inside the app: tap any widget and see the facts of
 - **Report**: all of this as text for a bug report.
 
 For the whole graph, scopes and events see
-[evidence_devtools](../evidence_devtools).
+[evidence_devtools](https://pub.dev/packages/evidence_devtools).
+
+## Install
+
+Add the inspector to your app's `pubspec.yaml`. The example uses Material UI:
+
+```yaml
+dependencies:
+  evidence: ^1.0.0
+  evidence_flutter_inspector: ^1.0.0
+  material_ui: ^1.4.0
+```
+
+Run `flutter pub get`. The inspector uses internal APIs from `evidence`,
+so this release requires `evidence` 1.0.x and was tested with 1.0.0.
 
 ## Use
 
+Install the inspector before creating facts, then wrap your app's navigator
+using `MaterialApp.builder`. Replace `HomeScreen` with your own screen.
+
 ```dart
-final inspector = Inspector(describe: (_, value) => '$value');
+import 'package:evidence/inspector.dart';
+import 'package:evidence_flutter_inspector/evidence_flutter_inspector.dart';
+import 'package:flutter/foundation.dart';
+import 'package:material_ui/material_ui.dart';
+
+final inspector = Inspector();
 
 void main() {
-  inspector.install();
+  if (kDebugMode) inspector.install();
   runApp(
     MaterialApp(
       builder: (context, child) =>
@@ -58,5 +80,3 @@ shown on the screen, but are not in reports.
 - An inspected rule is computed if nobody observes it.
 - Without debug information the names of widgets, their inherited widgets and
   the difference between the widgets of the app and of Flutter are lost.
-- The package reads the graph through `lib/src` of evidence. Both must come from
-  the same commit.

@@ -1,7 +1,7 @@
 # evidence_devtools
 
 An Evidence tab for DevTools. It shows what a running app does with
-[evidence](../..):
+[evidence](https://pub.dev/packages/evidence):
 
 - **Facts**: every fact and rule with its value, type and readers. Failed rules
   and facts that nobody observes have their own filters.
@@ -17,20 +17,26 @@ it.
 
 ## Use
 
-Add the package to `dev_dependencies`, run the app in debug mode, open DevTools
-and enable the `evidence_devtools` tab. Everything except the timeline works
-without code in the app.
+```sh
+dart pub add dev:evidence_devtools
+```
 
-For the timeline make it a normal dependency and enable it:
+Run the app in debug mode, open DevTools and enable the `evidence_devtools` tab.
+The published package includes the built tab. Everything except the timeline
+works without code in the app.
+
+For the timeline, use `dart pub add evidence_devtools` instead and enable it:
 
 ```dart
+import 'package:evidence_devtools/evidence_devtools.dart';
+
 void main() {
   enableEvidenceTimeline();
   runApp(const App());
 }
 ```
 
-Try it with the example:
+To try the example from the package source directory:
 
 ```sh
 dart run --enable-vm-service example/evidence_devtools_example.dart
@@ -51,7 +57,8 @@ has no code for it.
 The recorder keeps the last 1000 entries as text. It removes itself 5 seconds
 after the tab is closed. Recording the origins of changes costs much more.
 
-Measure it with `dart run benchmark/cost.dart off`, `idle` or `recording`.
+In a repository checkout, measure it with `dart run benchmark/cost.dart off`,
+`idle` or `recording` from `packages/evidence_devtools`.
 
 ## Limits
 
@@ -59,13 +66,13 @@ Measure it with `dart run benchmark/cost.dart off`, `idle` or `recording`.
   and web apps are not tested.
 - The value of a rule that nobody observes is the one from its last read. The
   tab never runs a rule to get a newer one.
-- The tab reads private members of evidence. Both packages must come from the
-  same commit. The tests of `evidence_devtools_extension` fail if a name changes.
+- The tab reads private members of evidence. This release requires `evidence`
+  1.0.x and was tested with 1.0.0.
 
-## Build the tab
+## Build the tab from source
 
-The source is in `../evidence_devtools_extension`. The built tab is not in git,
-because it takes 44 MB, so build it once after a checkout:
+Only contributors using a Git checkout need this step. From
+`packages/evidence_devtools` run:
 
 ```sh
 cd ../evidence_devtools_extension

@@ -55,6 +55,6 @@ uses `restartable()` to keep older responses from replacing newer results.
 ## Debugging
 
 Import `package:evidence/inspector.dart` for traces, explanations and error
-reports. The optional [DevTools extension](https://github.com/arxdeus/evidence/tree/v1.0.0/packages/evidence_devtools)
-and [Flutter inspector](https://github.com/arxdeus/evidence/tree/v1.0.0/packages/evidence_flutter_inspector)
-are separate projects in the repository, not dependencies of `evidence`.
+reports. The optional [DevTools extension](https://pub.dev/packages/evidence_devtools)
+and [Flutter inspector](https://pub.dev/packages/evidence_flutter_inspector)
+are separate packages, not dependencies of `evidence`.

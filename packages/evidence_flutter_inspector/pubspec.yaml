@@ -1,15 +1,21 @@
 name: evidence_flutter_inspector
 description: Pick any widget of a running app and see the facts behind it.
-version: 0.1.0
-publish_to: none
+version: 1.0.0
+repository: https://github.com/arxdeus/evidence/tree/main/packages/evidence_flutter_inspector
+issue_tracker: https://github.com/arxdeus/evidence/issues
+topics:
+  - flutter
+  - debugging
+  - inspector
+  - state-management
 
 environment:
   sdk: ^3.14.0
   flutter: ">=3.50.0"
 
 dependencies:
-  evidence:
-    path: ../..
+  # The inspector uses internal evidence APIs.
+  evidence: '>=1.0.0 <1.1.0'
   flutter:
     sdk: flutter
   material_ui: ^1.4.0

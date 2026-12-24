@@ -1,5 +1,5 @@
 name: evidence_devtools
 issueTracker: https://github.com/arxdeus/evidence/issues
-version: 0.1.0
+version: 1.0.0
 materialIconCodePoint: '0xe256'
 requiresConnection: true
