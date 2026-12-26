@@ -41,7 +41,9 @@ mixin class Scope implements Disposable {
   /// A scope that has ended ends [item] at once. A scope passed as [item]
   /// leaves its previous owner.
   T own<T extends Disposable>(T item) {
-    if (item is! Scope) {
+    if (item is Ownable) {
+      item._joinOwner(this);
+    } else if (item is! Scope) {
       _Owned(item).join(this);
     } else if (!item._isDisposed) {
       item._place?.leave();
@@ -115,6 +117,34 @@ abstract base class Link {
     } on Object catch (error, stack) {
       Zone.current.handleUncaughtError(error, stack);
     }
+  }
+}
+
+/// An item that leaves its owners when it ends before them.
+///
+/// Has no visible members, because they would show up in the public classes
+/// that use it. A [Scope] has at most one owner and does this by itself.
+mixin Ownable implements Disposable {
+  final List<Link> _places = [];
+  bool _hasEnded = false;
+
+  void _joinOwner(Scope owner) {
+    if (_hasEnded) return;
+    final place = _Owned(this);
+    _places.add(place);
+    place.join(owner);
+  }
+}
+
+/// Lets an [Ownable] tell its owners that it has ended.
+extension Ownership on Ownable {
+  /// Leaves all owners for good.
+  void leaveOwners() {
+    _hasEnded = true;
+    for (final place in _places) {
+      place.leave();
+    }
+    _places.clear();
   }
 }
 

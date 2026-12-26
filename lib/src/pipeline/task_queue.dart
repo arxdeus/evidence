@@ -19,10 +19,16 @@ final class _TaskQueue {
   }
 
   final ListQueue<_Task> _queued = ListQueue();
-  final Set<_Task> _running = {};
+
+  /// The contexts of the tasks that have started and not settled yet.
+  ///
+  /// Not the tasks themselves: a canceled one may never end, and it must not
+  /// stay in memory with everything it has captured.
+  final Set<_TaskContext> _running = {};
 
   /// One shared tear-off instead of a new one for every task.
-  late final void Function(_Task task) _removeRunning = _running.remove;
+  late final void Function(_TaskContext context) _removeRunning =
+      _running.remove;
 
   late final StreamSubscription<Object?> _subscription;
   Completer<void>? _change;
@@ -54,7 +60,12 @@ final class _TaskQueue {
   _Task? takeNext() => _queued.isEmpty ? null : _queued.removeFirst();
 
   /// Stops the queue, after all accepted tasks unless [force] is true.
-  Future<void> dispose({required bool force}) async {
+  ///
+  /// Calls [onStopped] once no task may start or continue any more.
+  Future<void> dispose({
+    required bool force,
+    required void Function() onStopped,
+  }) async {
     if (_isDisposeRequested && (!force || !_isActive)) return;
     _isDisposeRequested = true;
 
@@ -63,29 +74,24 @@ final class _TaskQueue {
     } else if (_queued.isNotEmpty || _running.isNotEmpty) {
       await _tasksSettled();
       // A forced disposal may have stopped the queue in the meantime.
-      if (!_isActive) return;
+      if (!_isActive) return onStopped();
     }
 
     _isActive = false;
+    onStopped();
     _notifyChange();
     await _subscription.cancel();
   }
 
   /// Completes when all accepted tasks have their results.
-  Future<void> _tasksSettled() async {
-    final results = [
-      for (final task in _queued.followedBy(_running)) task.result,
-    ];
-    try {
-      await Future.wait(results);
-    } on Object {
-      // Each error has already been delivered to its run caller.
-    }
-  }
+  Future<void> _tasksSettled() => Future.wait([
+    for (final task in _queued) task.context.settled,
+    for (final context in _running) context.settled,
+  ]);
 
   Stream<Object?> _process(Object? event) {
     if (event case final _Task task) {
-      _running.add(task);
+      _running.add(task.context);
       return _TaskRun(task, _removeRunning);
     }
     return const Stream<Object?>.empty();
@@ -104,8 +110,8 @@ final class _TaskQueue {
     while (_queued.isNotEmpty) {
       _queued.removeFirst().discard();
     }
-    for (final task in _running) {
-      task.cancel();
+    for (final context in _running) {
+      context.cancel();
     }
     _running.clear();
   }
@@ -117,32 +123,63 @@ final class _TaskQueue {
   }
 }
 
-/// One submitted task, which also serves as the context it receives.
-final class _Task implements PipelineEventContext {
-  _Task(this._body, this._caller, this._queue, {required bool acceptsNull})
-    : _acceptsNull = acceptsNull;
+/// What a task and its queue know about each other.
+///
+/// Refers to neither the task nor its caller, so the queue can keep it for as
+/// long as the task runs.
+final class _TaskContext implements PipelineEventContext {
+  _TaskContext(this._queue);
+
+  final _TaskQueue _queue;
+
+  bool _isCancelled = false;
+  bool _isSettled = false;
+
+  /// Missing until somebody waits for [settled].
+  Completer<void>? _settlement;
+
+  @override
+  bool get isActive => !_isCancelled && _queue.isActive;
+
+  /// Completes when the task has its result or error.
+  Future<void> get settled => _isSettled
+      ? Future<void>.value()
+      : (_settlement ??= Completer<void>()).future;
+
+  /// Marks the task inactive. A running task still supplies its own result.
+  void cancel() => _isCancelled = true;
+
+  void settle() {
+    _isSettled = true;
+    _settlement?.complete();
+  }
+}
+
+/// One submitted task.
+final class _Task {
+  _Task(
+    this._body,
+    this._caller,
+    _TaskQueue queue, {
+    required bool acceptsNull,
+  }) : context = _TaskContext(queue),
+       _acceptsNull = acceptsNull;
 
   final Future<Object?> Function(PipelineEventContext context) _body;
 
   /// Settles the future returned by [Pipeline.run].
   final Completer<Object?> _caller;
-  final _TaskQueue _queue;
+
+  /// What the task receives.
+  final _TaskContext context;
 
   /// Whether the caller can receive null if the task is skipped.
   final bool _acceptsNull;
 
-  bool _isCancelled = false;
-
-  @override
-  bool get isActive => !_isCancelled && _queue.isActive;
-
-  /// The future returned by [Pipeline.run].
-  Future<Object?> get result => _caller.future;
-
   /// Invokes the task, turning a synchronous throw into a failed future.
   Future<Object?> start() {
     try {
-      return _body(this);
+      return _body(context);
     } on Object catch (error, stackTrace) {
       return Future<Object?>.error(error, stackTrace);
     }
@@ -150,7 +187,7 @@ final class _Task implements PipelineEventContext {
 
   /// Runs a task submitted after disposal, outside the transformer.
   Future<void> runInactive() async {
-    cancel();
+    context.cancel();
     try {
       complete(await start());
     } on Object catch (error, stackTrace) {
@@ -158,31 +195,29 @@ final class _Task implements PipelineEventContext {
     }
   }
 
-  /// Marks the task inactive. A running task still supplies its own result.
-  void cancel() => _isCancelled = true;
-
   /// Settles a queued task without invoking it.
   void discard() {
-    cancel();
+    context.cancel();
     if (_caller.isCompleted) return;
-    if (_acceptsNull) {
-      _caller.complete();
-      return;
-    }
+    if (_acceptsNull) return complete(null);
     // Awaiting callers still get the error. Fire-and-forget calls must not
     // report it as unhandled.
     _caller.future.ignore();
-    _caller.completeError(const PipelineCancelled());
+    completeError(const PipelineCancelled());
   }
 
-  /// Delivers [value] to the caller unless [result] is already settled.
+  /// Delivers [value] to the caller unless it already has an outcome.
   void complete(Object? value) {
-    if (!_caller.isCompleted) _caller.complete(value);
+    if (_caller.isCompleted) return;
+    _caller.complete(value);
+    context.settle();
   }
 
-  /// Delivers [error] to the caller unless [result] is already settled.
-  void completeError(Object error, StackTrace stackTrace) {
-    if (!_caller.isCompleted) _caller.completeError(error, stackTrace);
+  /// Delivers [error] to the caller unless it already has an outcome.
+  void completeError(Object error, [StackTrace? stackTrace]) {
+    if (_caller.isCompleted) return;
+    _caller.completeError(error, stackTrace);
+    context.settle();
   }
 }
 
@@ -271,7 +306,7 @@ final class _TaskRun extends Stream<Object?> {
   _TaskRun(this._task, this._onSettled);
 
   final _Task _task;
-  final void Function(_Task task) _onSettled;
+  final void Function(_TaskContext context) _onSettled;
 
   @override
   StreamSubscription<Object?> listen(
@@ -300,7 +335,7 @@ final class _TaskRunSubscription with BaseSubscription<Object?> {
   }
 
   final _Task _task;
-  final void Function(_Task task) _onSettled;
+  final void Function(_TaskContext context) _onSettled;
 
   /// What [asFuture] reports: the task's own future, unless the task settled
   /// while inactive or a handler threw.
@@ -320,7 +355,7 @@ final class _TaskRunSubscription with BaseSubscription<Object?> {
     try {
       final result = await _outcome;
       _task.complete(result);
-      if (!_task.isActive) {
+      if (!_task.context.isActive) {
         _outcome = Future<Object?>.value();
         return;
       }
@@ -332,11 +367,11 @@ final class _TaskRunSubscription with BaseSubscription<Object?> {
       _notifyDone();
     } on Object catch (error, stackTrace) {
       _task.completeError(error, stackTrace);
-      _outcome = _task.isActive
+      _outcome = _task.context.isActive
           ? (Future<Object?>.error(error, stackTrace)..ignore())
           : Future<Object?>.value();
     } finally {
-      _onSettled(_task);
+      _onSettled(_task.context);
       _notifyDone();
     }
   }
@@ -358,7 +393,7 @@ final class _TaskRunSubscription with BaseSubscription<Object?> {
   Future<void> cancel() {
     if (!_isCanceled) {
       _isCanceled = true;
-      _task.cancel();
+      _task.context.cancel();
       // A paused task must stop waiting for a resume that will never come.
       handleResume();
     }

@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:evidence/evidence.dart';
+import 'package:evidence/src/scope.dart' show OwnedItems;
 
 import 'support.dart';
 
@@ -403,5 +404,56 @@ void main() {
     expect(await queued, isNull);
     await tasks.finish('a');
     expect(await running, 'a');
+  });
+
+  group('a scope forgets a pipeline', () {
+    test('that was disposed by hand, in every scope that owns it', () {
+      final scopes = [Scope(), Scope()];
+      final pipeline = Pipeline(transformer: sequential());
+      for (final scope in scopes) {
+        scope.own(pipeline);
+      }
+      unawaited(pipeline.dispose());
+      expect([for (final scope in scopes) scope.ownedCount], [0, 0]);
+      scopes.first.own(pipeline);
+      expect(scopes.first.ownedCount, 0);
+    });
+
+    test('only after a graceful disposal has finished', () async {
+      final scope = Scope();
+      final tasks = _Tasks(scope.pipeline(transformer: sequential()));
+      final running = tasks.run('a');
+      await turn();
+      final disposal = tasks.pipeline.dispose(force: false);
+      await tasks.pipeline.dispose(force: false);
+      expect(scope.ownedCount, 1);
+      await tasks.finish('a');
+      await disposal;
+      expect((await running, scope.ownedCount), ('a', 0));
+    });
+
+    test('and can still interrupt a graceful disposal', () async {
+      final scope = Scope();
+      final tasks = _Tasks(scope.pipeline(transformer: sequential()));
+      final running = tasks.run('a');
+      await turn();
+      final disposal = tasks.pipeline.dispose(force: false);
+      scope.dispose();
+      expect(tasks.isActive('a'), isFalse);
+      await tasks.finish('a');
+      await disposal;
+      expect(await running, 'a');
+    });
+
+    test('but the end of any owner ends it', () async {
+      final scopes = [Scope(), Scope()];
+      final pipeline = Pipeline(transformer: sequential());
+      for (final scope in scopes) {
+        scope.own(pipeline);
+      }
+      scopes.first.dispose();
+      expect(scopes.last.ownedCount, 0);
+      expect(await pipeline.run((c) async => c.isActive), isFalse);
+    });
   });
 }

@@ -1,3 +1,10 @@
+## Unreleased
+
+- Fix a leak in `Pipeline`: a task canceled by `restartable` or `droppable` no
+  longer stays in memory with everything it has captured if it never ends.
+- Fix a leak in `Scope`: a pipeline that was disposed by hand no longer stays in
+  the scope that owns it.
+
 ## 1.0.0
 
 First stable release of `evidence` for Dart 3.11 and later in the 3.x series.

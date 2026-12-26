@@ -7,7 +7,8 @@ export 'package:evidence/src/fact/fact.dart'
 export 'package:evidence/src/factories.dart';
 export 'package:evidence/src/pipeline/pipeline.dart';
 export 'package:evidence/src/pipeline/transformers.dart';
-export 'package:evidence/src/scope.dart' hide Link, OwnedItems, Release;
+export 'package:evidence/src/scope.dart'
+    hide Link, Ownable, OwnedItems, Ownership, Release;
 export 'package:evidence/src/synchronizations.dart';
 
 export 'package:listen/listen.dart' show Listenable, ValueListenable;

@@ -182,6 +182,42 @@ void main() {
     return payload;
   });
 
+  group('a pipeline forgets a canceled task that never ends', () {
+    Future<void> hang(_Payload payload) async {
+      await Completer<void>().future;
+      payload.use(null);
+    }
+
+    // The caller that waits for the task must not stay either.
+    void submit(Pipeline pipeline, _Payload payload) => unawaited(
+      pipeline.run((_) => hang(payload)).then((_) => payload.use(null)),
+    );
+
+    collects('after its replacement', () {
+      final payload = _Payload();
+      final pipeline = app.pipeline(transformer: restartable());
+      kept.add(pipeline);
+      submit(pipeline, payload);
+      submit(pipeline, _Payload());
+      return payload;
+    });
+
+    collects('that was dropped', () {
+      final payload = _Payload();
+      final pipeline = app.pipeline(transformer: droppable());
+      kept.add(pipeline);
+      submit(pipeline, _Payload());
+      submit(pipeline, payload);
+      return payload;
+    });
+  });
+
+  collects('a scope forgets a pipeline that was disposed by hand', () {
+    final pipeline = app.pipeline(transformer: sequential());
+    unawaited(pipeline.dispose());
+    return pipeline;
+  });
+
   group('a canceled subscription that is still held forgets', () {
     collects('its callback', () {
       final payload = _Payload();

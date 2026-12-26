@@ -18,7 +18,7 @@ part 'task_queue.dart';
 ///   show(results);
 /// });
 /// ```
-final class Pipeline implements Disposable {
+final class Pipeline with Ownable implements Disposable {
   /// Creates a pipeline that schedules its tasks with [transformer].
   Pipeline({required EventTransformer<Object?, Object?> transformer})
     : _queue = _TaskQueue(transformer);
@@ -58,7 +58,8 @@ final class Pipeline implements Disposable {
   /// Only the first call waits for the tasks. A forced call can interrupt one
   /// that is not.
   @override
-  Future<void> dispose({bool force = true}) => _queue.dispose(force: force);
+  Future<void> dispose({bool force = true}) =>
+      _queue.dispose(force: force, onStopped: leaveOwners);
 }
 
 /// Tells a running pipeline task whether it should continue.
