@@ -85,6 +85,41 @@ void main() {
     });
   });
 
+  group('the inputs of a rule are forgotten if there are many', () {
+    // The graph finds repeated reads of so many inputs with a shared set.
+    List<Fact<int>> many() => [for (var i = 0; i < 100; i++) Fact(i)];
+    int readTwice(List<Fact<int>> facts) =>
+        [...facts, ...facts].fold(0, (sum, fact) => sum + fact.value);
+
+    collects('after a read', () {
+      final facts = many();
+      expect(Fact.derived(() => readTwice(facts)).value, 9900);
+      return facts.first;
+    });
+
+    collects('after the last listener', () {
+      void ignore() {}
+      final isWide = Fact(true);
+      final facts = many();
+      final rule = Fact.derived(() => isWide.value ? readTwice(facts) : 0)
+        ..addListener(ignore);
+      isWide.value = false;
+      expect(facts.any((fact) => fact.hasListeners), isFalse);
+      isWide.value = true;
+      rule.removeListener(ignore);
+      return facts.first;
+    });
+
+    collects('after a failure', () {
+      final facts = many();
+      final rule = Fact.derived<int>(
+        () => throw StateError('${readTwice(facts)}'),
+      );
+      expect(() => rule.value, throwsStateError);
+      return facts.first;
+    });
+  });
+
   collects('members of a cycle do not keep each other', () {
     void ignore() {}
     late final ValueListenable<Object?> second;
