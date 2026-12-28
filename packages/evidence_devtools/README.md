@@ -67,7 +67,7 @@ In a repository checkout, measure it with `dart run benchmark/cost.dart off`,
 - The value of a rule that nobody observes is the one from its last read. The
   tab never runs a rule to get a newer one.
 - The tab reads private members of evidence. This release requires `evidence`
-  1.0.x and was tested with 1.0.0.
+  1.1.x and was tested with 1.1.0.
 
 ## Build the tab from source
 

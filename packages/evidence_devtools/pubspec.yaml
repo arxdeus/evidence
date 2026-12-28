@@ -1,6 +1,6 @@
 name: evidence_devtools
 description: Inspect Evidence facts, dependency graphs, scopes, events and a timeline of state changes in Dart and Flutter DevTools.
-version: 1.0.0
+version: 1.1.0
 repository: https://github.com/arxdeus/evidence/tree/main/packages/evidence_devtools
 issue_tracker: https://github.com/arxdeus/evidence/issues
 topics:
@@ -13,7 +13,7 @@ environment:
 
 dependencies:
   # The tab reads internal fields of evidence.
-  evidence: '>=1.0.0 <1.1.0'
+  evidence: '>=1.1.0 <1.2.0'
 
 dev_dependencies:
   arxdeus_lints: ^1.0.0

@@ -20,13 +20,13 @@ Add the inspector to your app's `pubspec.yaml`. The example uses Material UI:
 
 ```yaml
 dependencies:
-  evidence: ^1.0.0
-  evidence_flutter_inspector: ^1.0.0
+  evidence: ^1.1.0
+  evidence_flutter_inspector: ^1.1.0
   material_ui: ^1.4.0
 ```
 
 Run `flutter pub get`. The inspector uses internal APIs from `evidence`,
-so this release requires `evidence` 1.0.x and was tested with 1.0.0.
+so this release requires `evidence` 1.1.x and was tested with 1.1.0.
 
 ## Use
 

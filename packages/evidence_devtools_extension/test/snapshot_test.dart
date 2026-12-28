@@ -103,6 +103,14 @@ void main() {
     expect(root.isDisposed, isFalse);
   });
 
+  test('lists the facts that a scope disposes', () {
+    final owned = [
+      for (final link in scope('Cart').links)
+        if (link.kind == LinkKind.owns) link.target,
+    ];
+    expect(owned, contains(fact('items').id));
+  });
+
   test('counts the tasks of a pipeline', () {
     final pipeline = snapshot.pipelines.values.single;
     expect((pipeline.queued, pipeline.running), (2, 1));

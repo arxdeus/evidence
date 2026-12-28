@@ -1,3 +1,7 @@
+## 1.1.0
+
+- Support `evidence` 1.1.
+
 ## 1.0.0
 
 Initial release for `evidence` 1.0.0.

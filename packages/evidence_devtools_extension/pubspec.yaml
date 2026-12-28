@@ -1,7 +1,7 @@
 name: evidence_devtools_extension
 description: The Evidence tab of DevTools. Built into evidence_devtools.
 publish_to: none
-version: 1.0.0
+version: 1.1.0
 
 environment:
   sdk: ^3.11.0
@@ -10,7 +10,7 @@ environment:
 dependencies:
   devtools_app_shared: ^0.6.0
   devtools_extensions: ^0.6.0
-  evidence: '>=1.0.0 <1.1.0'
+  evidence: '>=1.1.0 <1.2.0'
   flutter:
     sdk: flutter
   material_ui: ^1.4.0
