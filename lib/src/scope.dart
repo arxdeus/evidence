@@ -24,6 +24,10 @@ abstract interface class Disposable {
 /// final search = app.own(SearchController());
 /// ```
 ///
+/// It owns its subscriptions, everything passed to [own], and the facts and
+/// pipelines that it creates. It refers to them until it ends, so whatever
+/// comes and goes needs a scope of its own.
+///
 /// Errors of cleanups go to the zone and do not stop the other cleanups.
 mixin class Scope implements Disposable {
   /// The newest item, which leads to the older ones.

@@ -121,7 +121,7 @@ void main() {
     expect(log, [3]);
     scope.dispose();
     expect([external.listeners, next.value], [isEmpty, 3]);
-    expect(scope.ownedCount, 0);
+    expect((fact as Fact<int>).hasListeners, isFalse);
   });
 
   group('a change that is on its way when the scope ends', () {

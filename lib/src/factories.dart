@@ -15,6 +15,9 @@ import 'package:listen/listen.dart';
 /// ```
 ///
 /// The fields are `late`, because an initializer cannot use `this` otherwise.
+///
+/// The scope disposes its facts and pipelines. Values from [derived] and events
+/// have no end: listeners that were added without a scope have to be removed.
 extension Factories on Scope {
   /// Creates a [Fact] that starts with [initial] and that this scope disposes.
   ///

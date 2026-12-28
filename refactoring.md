@@ -47,7 +47,7 @@
 | Было | Стало |
 | --- | --- |
 | `with ScopeMixin`, `mount()`, `scopeLabel` | `with Scope`, конструктор |
-| `scope.source(v)`, `scope.absent<T>()` | `scope.fact(v)` или `Fact(v)`, `Fact<T?>(null)` |
+| `scope.source(v)`, `scope.absent<T>()` | `scope.fact(v)`, закрывается вместе со `scope`, или `Fact(v)`, `Fact<T?>(null)` |
 | `scope.derived(f)`, `scope.event<E>()` | Без изменений, вне `Scope` `Fact.derived(f)` и `Event<E>()` |
 | `scope.batch(f)` | `batch(f)` |
 | `fact.keepAlive()` | `scope.keepAlive(fact)` |

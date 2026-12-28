@@ -33,13 +33,64 @@ void main() {
 ```
 
 `Fact.derived` tracks the facts it reads and returns a read-only
-`ValueListenable`. The facts and the event can outlive `checkout`. Disposing
-the scope removes the connections it owns.
+`ValueListenable`. The facts and the event were created without a scope, so they
+outlive `checkout`. Disposing it only removes the connections it owns.
 
-A fact that nobody refers to needs no disposal. If something may still hold it,
-call `fact.dispose()` or create it with `scope.fact(0)`, and the scope will do
-it. The fact then keeps its value, forgets all listeners and accepts no more
-writes.
+## Lifetimes
+
+A controller is a scope itself. Its subscriptions and the facts it creates with
+`fact` end together with it:
+
+```dart
+import 'package:evidence/evidence.dart';
+
+final class Greeting with Scope {
+  Greeting(ValueListenable<String> user) {
+    onChange(user, (_, name) => text.value = 'Hello, $name');
+  }
+
+  late final text = fact('Hello');
+}
+
+void main() {
+  final user = Fact('Ann');
+  final app = Scope();
+  final greeting = app.own(Greeting(user));
+
+  greeting.text.addListener(() => print(greeting.text.value));
+  user.value = 'Bob'; // Hello, Bob
+
+  app.dispose(); // Ends the greeting, its fact and its subscription.
+  user.value = 'Eve'; // Prints nothing.
+  print(greeting.text.value); // Hello, Bob
+}
+```
+
+| Created with | How it ends |
+| --- | --- |
+| `scope.fact`, `scope.watch`, `scope.pipeline`, `scope.own` | Together with the scope. |
+| `Fact(...)` | You may call `dispose`, but do not have to. |
+| `Fact.derived`, `Event`, `scope.derived`, `scope.event` | There is no `dispose`. Remove the listeners you have added yourself. |
+
+A disposed fact keeps its value, so reading it is safe. It forgets its
+listeners, streams and rules and ignores new ones. Writing to it is a mistake:
+an assertion fails in debug builds, and release builds ignore the write. After
+an `await`, check `isDisposed` before you write to a fact of the scope.
+
+### Avoid leaks
+
+Anything that nobody refers to is collected without `dispose`. A leak needs
+something that lives longer and still holds it:
+
+- Let the side with the shorter life own the subscription. A screen that
+  observes the session calls `screen.onChange(session.user, ...)`.
+- Give each screen its own scope. A scope holds what it has created or observes
+  until it ends, so `app.fact(...)` is wrong for facts that come and go. Use
+  `Fact(...)` for them.
+- Undo `addListener` with `removeListener` and `stream.listen` with `cancel`,
+  unless the fact is disposed. A scope does this for its own subscriptions only.
+- Check it in a test: once the screen is disposed and nobody else listens,
+  `session.user.hasListeners` should be `false`.
 
 ## Asynchronous work
 
@@ -54,6 +105,8 @@ Use a `Pipeline` to decide what happens when another task arrives:
 
 Cancellation is cooperative. A task may already have started, so check
 `context.isActive` after awaiting work and before applying the result.
+The tasks of a pipeline created with `scope.pipeline` also become inactive when
+the scope ends.
 The [search example](https://github.com/arxdeus/evidence/blob/v1.0.0/example/evidence_example.dart)
 uses `restartable()` to keep older responses from replacing newer results.
 
