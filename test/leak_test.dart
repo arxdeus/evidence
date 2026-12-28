@@ -253,6 +253,63 @@ void main() {
     return pipeline;
   });
 
+  collects('a scope forgets a fact that was disposed by hand', () {
+    return app.own(Fact(0))..dispose();
+  });
+
+  group('a disposed fact that is still held forgets', () {
+    Fact<Object?> held() {
+      final fact = Fact<Object?>(0);
+      kept.add(fact);
+      return fact;
+    }
+
+    collects('its listener', () {
+      final payload = _Payload();
+      held()
+        ..addListener(() => payload.use(null))
+        ..value = 1
+        ..dispose()
+        ..addListener(() => payload.use(null));
+      return payload;
+    });
+
+    collects('the listener of its stream', () {
+      final payload = _Payload();
+      final fact = held()..stream.listen(payload.use);
+      fact.dispose();
+      return payload;
+    });
+
+    collects('a rule with a listener', () {
+      final fact = held();
+      final rule = Fact.derived(() => fact.value)..addListener(() {});
+      fact.dispose();
+      return rule;
+    });
+
+    for (final (name, lost) in [('older', 0), ('newer', 2)]) {
+      collects('a rule that is $name than one still in use', () {
+        final fact = held();
+        final rules = [
+          for (var i = 0; i < 3; i++)
+            Fact.derived(() => fact.value)..addListener(() {}),
+        ];
+        kept.add(rules[1]);
+        fact.dispose();
+        return rules[lost];
+      });
+    }
+
+    collects('everything if its scope ends', () {
+      final payload = _Payload();
+      final screen = app.own(Scope());
+      screen.own(held()).addListener(() => payload.use(null));
+      screen.dispose();
+      return payload;
+    });
+  });
+
   group('a canceled subscription that is still held forgets', () {
     collects('its callback', () {
       final payload = _Payload();

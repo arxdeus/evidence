@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:evidence/src/fact/listeners.dart';
 import 'package:evidence/src/observer.dart';
+import 'package:evidence/src/scope.dart';
 import 'package:evidence/src/subscription.dart';
 import 'package:listen/listen.dart';
 
@@ -148,6 +149,22 @@ sealed class FactNode<T> implements ValueListenable<T> {
     }
   }
 
+  /// Forgets everyone who waits for a change.
+  ///
+  /// Also unlinks the rules, which would otherwise refer to each other.
+  void _dropSubscribers() {
+    _listeners = null;
+    var edge = _dependents;
+    _dependents = null;
+    while (edge != null) {
+      final next = edge.next;
+      edge
+        ..previous = null
+        ..next = null;
+      edge = next;
+    }
+  }
+
   @pragma('vm:prefer-inline')
   bool _isSame(T a, T b) {
     final equality = _equality;
@@ -193,9 +210,9 @@ final class _Equality<T> {
 
 /// A piece of state.
 ///
-/// A fact needs no disposal. It holds no resources and is collected like any
-/// object.
-final class Fact<T> extends FactNode<T> {
+/// Holds no resources and is collected like any object, so [dispose] is
+/// optional. It helps if somebody may still refer to the fact or listen to it.
+final class Fact<T> extends FactNode<T> with Ownable implements Disposable {
   /// Creates a state that starts with [initial] and changes through [value].
   ///
   /// Writing a value that is the same by [equality] changes nothing.
@@ -221,6 +238,32 @@ final class Fact<T> extends FactNode<T> {
   @override
   Object? get _identity => _equality ?? _value;
 
+  /// Turns this fact into a constant: it keeps its value and forgets all
+  /// listeners, streams and rules that wait for a change.
+  ///
+  /// Reading it stays possible, and rules that have read it keep working. A new
+  /// listener is ignored, and [stream] stays silent without a done event.
+  /// Writing is a mistake: it fails an assertion in debug builds and does
+  /// nothing in release builds.
+  ///
+  /// To dispose it together with a scope, use `scope.own(fact)`. A scope that
+  /// listens to this fact refers to it until that scope ends.
+  @override
+  void dispose() {
+    leaveOwners();
+    _dropSubscribers();
+  }
+
+  @override
+  void addListener(void Function() listener) {
+    if (!hasEnded) super.addListener(listener);
+  }
+
+  @override
+  void _attach(_Edge edge) {
+    if (!hasEnded) super._attach(edge);
+  }
+
   /// The changes of this fact, without its current value.
   ///
   /// A paused subscription receives them after it resumes.
@@ -237,10 +280,14 @@ final class Fact<T> extends FactNode<T> {
   /// Publishes the change at once or at the end of the outermost [batch].
   ///
   /// Throws a [StateError] inside a rule: it computes a value and has no
-  /// effects.
+  /// effects. Does nothing after [dispose], except for a failed assertion.
   set value(T next) {
     if (_Graph.reader != null) {
       throw StateError('Cannot write a fact while computing another one');
+    }
+    if (hasEnded) {
+      assert(false, 'Cannot write ${label ?? 'a fact'} after its disposal');
+      return;
     }
     final before = _value;
     if (_isSame(before, next)) return;

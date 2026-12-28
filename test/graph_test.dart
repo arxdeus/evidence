@@ -625,4 +625,102 @@ void main() {
       await subscription.cancel();
     });
   });
+
+  group('a disposed fact', () {
+    test('keeps its value and forgets its subscribers', () async {
+      final source = Fact(1);
+      final calls = <int>[];
+      void listener() => calls.add(source.value);
+      source.addListener(listener);
+      final subscription = source.stream.listen(calls.add);
+      final rule = Fact.derived(() => source.value * 2).subscribed();
+
+      source
+        ..value = 2
+        ..dispose()
+        ..dispose();
+      expect(
+        [source.value, rule.value, calls],
+        [
+          2,
+          4,
+          [2, 2],
+        ],
+      );
+      expect((source.hasListeners, source.listenerCount), (false, 0));
+
+      source.removeListener(listener);
+      rule.unsubscribe();
+      await subscription.cancel();
+    });
+
+    test('cannot change', () {
+      final source = Fact(1, label: 'count')..dispose();
+      expect(
+        () => source.value = 2,
+        throwsA(
+          isA<AssertionError>().having(
+            (error) => error.message,
+            'message',
+            'Cannot write count after its disposal',
+          ),
+        ),
+      );
+      expect(() => source.update((n) => n + 1), throwsA(isA<AssertionError>()));
+      expect(source.value, 1);
+    });
+
+    test('ignores new subscribers', () async {
+      final source = Fact(1)..dispose();
+      final rule = Fact.derived(() => source.value * 2).subscribed();
+      final subscription = source.stream.listen((_) {});
+      source.subscribed();
+      expect((rule.value, source.hasListeners), (2, false));
+      rule.unsubscribe();
+      await subscription.cancel();
+    });
+
+    test('does not stop the rules that have read it', () {
+      final ended = Fact(1);
+      final other = Fact(10);
+      final sum = Fact.derived(() => ended.value + other.value);
+      final seen = <int>[];
+      sum.addListener(() => seen.add(sum.value));
+      final next = Fact.derived(() => sum.value + 1);
+      expect(next.value, 12);
+
+      ended.dispose();
+      other.value = 20;
+      expect(seen, [21]);
+      expect(next.value, 22);
+    });
+
+    test('updates rules but calls no listeners if a batch is open', () {
+      final source = Fact(1);
+      final rule = Fact.derived(() => source.value * 2);
+      final seen = <String>[];
+      source.addListener(() => seen.add('fact'));
+      rule.addListener(() => seen.add('rule ${rule.value}'));
+      batch(() {
+        source
+          ..value = 2
+          ..dispose();
+      });
+      expect(seen, ['rule 4']);
+    });
+
+    test('still delivers the change that is on its way', () {
+      final source = Fact(0);
+      final calls = <String>[];
+      source
+        ..addListener(() {
+          calls.add('first');
+          source.dispose();
+        })
+        ..addListener(() => calls.add('second'))
+        ..value = 1;
+      expect(calls, ['first', 'second']);
+      expect(source.hasListeners, isFalse);
+    });
+  });
 }

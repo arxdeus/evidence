@@ -31,7 +31,7 @@ void main() {
     expect(await cart.orders.run((context) async => context.isActive), isTrue);
     cart.dispose();
     expect(await cart.orders.run((context) async => context.isActive), isFalse);
-    // Facts have no lifetime, so they outlive the controller.
+    // The controller does not own its facts, so they outlive it.
     cart.items.value = const [];
     expect(cart.length.value, 0);
   });

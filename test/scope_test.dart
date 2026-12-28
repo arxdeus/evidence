@@ -35,6 +35,31 @@ void main() {
     log = [];
   });
 
+  group('an owned fact', () {
+    test('ends with its scope', () {
+      final fact = scope.own(Fact(1))..addListener(() => log.add('called'));
+      expect(scope.ownedCount, 1);
+      fact.value = 2;
+      scope.dispose();
+      expect((fact.value, fact.hasListeners), (2, false));
+      expect(log, ['called']);
+      expect(() => fact.value = 3, throwsA(isA<AssertionError>()));
+    });
+
+    test('leaves its scope if it ends first', () {
+      final fact = scope.own(Fact(1))..dispose();
+      expect(scope.ownedCount, 0);
+      scope.own(fact);
+      expect(scope.ownedCount, 0);
+    });
+
+    test('ends at once in a scope that has ended', () {
+      scope.dispose();
+      final fact = scope.own(Fact(1))..subscribed();
+      expect(fact.hasListeners, isFalse);
+    });
+  });
+
   test('disposal ends everything once, newest first', () {
     final child = scope.own(Scope());
     child.onDispose(() => log.add('child'));

@@ -1,5 +1,7 @@
 ## Unreleased
 
+- Add `Fact.dispose`, which is optional. It turns the fact into a constant that
+  has no listeners. `Scope.own` accepts facts now.
 - Fix a leak in `Pipeline`: a task canceled by `restartable` or `droppable` no
   longer stays in memory with everything it has captured if it never ends.
 - Fix a leak in `Scope`: a pipeline that was disposed by hand no longer stays in

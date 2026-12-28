@@ -125,26 +125,35 @@ abstract base class Link {
 /// Has no visible members, because they would show up in the public classes
 /// that use it. A [Scope] has at most one owner and does this by itself.
 mixin Ownable implements Disposable {
-  final List<Link> _places = [];
-  bool _hasEnded = false;
+  static const _ended = <Link>[];
+
+  /// The places in the owners, or [_ended]. Missing until there is an owner.
+  ///
+  /// One field for everything, because a program may have very many facts.
+  List<Link>? _places;
 
   void _joinOwner(Scope owner) {
-    if (_hasEnded) return;
+    if (hasEnded) return;
     final place = _Owned(this);
-    _places.add(place);
+    (_places ??= []).add(place);
     place.join(owner);
   }
 }
 
 /// Lets an [Ownable] tell its owners that it has ended.
 extension Ownership on Ownable {
+  /// Whether [leaveOwners] was called.
+  @pragma('vm:prefer-inline')
+  bool get hasEnded => identical(_places, Ownable._ended);
+
   /// Leaves all owners for good.
   void leaveOwners() {
-    _hasEnded = true;
-    for (final place in _places) {
+    final places = _places;
+    _places = Ownable._ended;
+    if (places == null) return;
+    for (final place in places) {
       place.leave();
     }
-    _places.clear();
   }
 }
 

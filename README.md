@@ -36,6 +36,10 @@ void main() {
 `ValueListenable`. The facts and the event can outlive `checkout`. Disposing
 the scope removes the connections it owns.
 
+A fact that nobody refers to needs no disposal. If something may still hold it,
+call `fact.dispose()` or let a scope do it with `scope.own(Fact(0))`. The fact
+then keeps its value, forgets all listeners and accepts no more writes.
+
 ## Asynchronous work
 
 Use a `Pipeline` to decide what happens when another task arrives:

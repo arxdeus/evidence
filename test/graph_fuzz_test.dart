@@ -9,7 +9,9 @@ typedef _Outcome = int?;
 
 /// Drives a random graph and compares it with a plain recursive evaluation.
 final class _Fuzzer {
-  _Fuzzer(int seed, {required this.hasCycles}) : _random = Random(seed) {
+  _Fuzzer(int seed, {required this.hasCycles, required this.disposes})
+    : _random = Random(seed),
+      _disposal = Random(seed) {
     for (var i = 0; i < _sourceCount; i++) {
       final source = Fact(i);
       _state.add(i);
@@ -38,7 +40,14 @@ final class _Fuzzer {
   static const _sourceCount = 4;
 
   final bool hasCycles;
+
+  /// Whether sources end while the graph is in use.
+  final bool disposes;
   final Random _random;
+
+  /// Its own generator, so that the seeds mean the same without disposal.
+  final Random _disposal;
+  final _ended = <int>{};
   final _state = <int>[];
   final _sources = <Fact<int>>[];
   final _facts = <ValueListenable<int>>[];
@@ -74,7 +83,15 @@ final class _Fuzzer {
 
   void _write() {
     final index = _random.nextInt(_sourceCount);
-    _sources[index].value = _state[index] = _random.nextInt(6);
+    final value = _random.nextInt(6);
+    if (_ended.contains(index)) return;
+    _sources[index].value = _state[index] = value;
+  }
+
+  void _disposeSource() {
+    final index = _disposal.nextInt(_sourceCount);
+    _ended.add(index);
+    _sources[index].dispose();
   }
 
   void _compare(int index) =>
@@ -113,6 +130,7 @@ final class _Fuzzer {
   void run() {
     for (var step = 0; step < 120; step++) {
       _calls.clear();
+      if (disposes && _disposal.nextInt(40) == 0) _disposeSource();
       if (_random.nextInt(5) == 0) {
         _toggleListener();
         continue;
@@ -134,12 +152,16 @@ final class _Fuzzer {
 }
 
 void main() {
-  for (final hasCycles in [false, true]) {
-    final kind = hasCycles ? 'cyclic' : 'acyclic';
+  for (final (kind, hasCycles, disposes) in [
+    ('acyclic', false, false),
+    ('cyclic', true, false),
+    ('partly disposed acyclic', false, true),
+    ('partly disposed cyclic', true, true),
+  ]) {
     test('random $kind graphs agree with a plain evaluation', () {
       // 4121: a cycle that loses a subscriber while it is being subscribed.
       for (final seed in [for (var i = 0; i < 1000; i++) i, 4121]) {
-        _Fuzzer(seed, hasCycles: hasCycles).run();
+        _Fuzzer(seed, hasCycles: hasCycles, disposes: disposes).run();
       }
     });
   }
