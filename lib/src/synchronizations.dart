@@ -16,7 +16,8 @@ import 'package:listen/listen.dart';
 /// });
 /// ```
 ///
-/// A scope that has ended starts nothing. Errors of handlers go to the zone.
+/// A scope that has ended starts nothing and calls no handlers. Errors of
+/// handlers go to the zone.
 extension Synchronizations on Scope {
   /// Calls [handler] for each payload of [event].
   void on<E>(Event<E> event, void Function(E payload) handler) =>
@@ -64,9 +65,13 @@ extension Synchronizations on Scope {
   );
 
   /// Creates a fact that follows [source], a listenable from outside the graph.
+  ///
+  /// This scope disposes it, so the last value stays.
   ValueListenable<T> watch<T>(ValueListenable<T> source, {String? label}) {
-    final fact = Fact(source.value, label: label);
-    _observe(source, () => fact.value = source.value);
+    final fact = own(Fact(source.value, label: label));
+    _observe(source, () {
+      if (!isDisposed) fact.value = source.value;
+    });
     return fact;
   }
 
@@ -85,6 +90,8 @@ extension Synchronizations on Scope {
     if (isDisposed) return;
     var current = source.value;
     _observe(source, () {
+      // A change that was on its way when the scope ended still arrives.
+      if (isDisposed) return;
       final previous = current;
       current = source.value;
       // A fact decides by its own equality what counts as a change.

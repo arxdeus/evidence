@@ -121,6 +121,36 @@ void main() {
     expect(log, [3]);
     scope.dispose();
     expect([external.listeners, next.value], [isEmpty, 3]);
+    expect(scope.ownedCount, 0);
+  });
+
+  group('a change that is on its way when the scope ends', () {
+    // This listener comes first, so the change still reaches the others.
+    void endScope() => scope.dispose();
+
+    test('does not reach onChange', () {
+      final source = Fact(0)..addListener(endScope);
+      final own = scope.fact(0);
+      scope.onChange(source, (_, value) => own.value = value);
+      source.value = 1;
+      expect((own.value, scope.isDisposed), (0, true));
+      expect(errors, isEmpty);
+    });
+
+    test('does not reach watch', () {
+      final external = ExternalValue(0)..addListener(endScope);
+      final fact = scope.watch(external);
+      external.value = 1;
+      expect(fact.value, 0);
+      expect(errors, isEmpty);
+    });
+
+    test('does not reach when', () {
+      final source = Fact(false)..addListener(endScope);
+      scope.when(source, (_) => log.add('active'));
+      source.value = true;
+      expect([log, errors], [isEmpty, isEmpty]);
+    });
   });
 
   test('keepAlive updates a rule until the scope ends', () {
