@@ -31,9 +31,38 @@ void main() {
     expect(await cart.orders.run((context) async => context.isActive), isTrue);
     cart.dispose();
     expect(await cart.orders.run((context) async => context.isActive), isFalse);
-    // The controller does not own its facts, so they outlive it.
-    cart.items.value = const [];
-    expect(cart.length.value, 0);
+  });
+
+  group('the facts of a controller end with it', () {
+    test('and forget all their subscribers', () async {
+      final cart = _Cart();
+      final calls = <Object?>[];
+      void listener() => calls.add(cart.items.value);
+      cart.items.addListener(listener);
+      final subscription = cart.items.stream.listen(calls.add);
+      cart.length.addListener(() => calls.add(cart.length.value));
+      expect(cart.items.hasListeners, isTrue);
+
+      cart.dispose();
+      expect(cart.items.hasListeners, isFalse);
+      expect(() => cart.items.value = ['tea'], throwsA(isA<AssertionError>()));
+      expect(calls, isEmpty);
+      expect((cart.items.value, cart.length.value), (const <String>[], 0));
+      await subscription.cancel();
+    });
+
+    test('if an owner of the controller ends', () {
+      final app = Scope();
+      final items = app.own(_Cart()).items..subscribed();
+      app.dispose();
+      expect(items.hasListeners, isFalse);
+    });
+
+    test('even if they are first used after its end', () {
+      final cart = _Cart()..dispose();
+      cart.items.subscribed();
+      expect((cart.length.value, cart.items.hasListeners), (0, false));
+    });
   });
 
   test('facts take a custom equality', () {

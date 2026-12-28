@@ -304,7 +304,8 @@ void main() {
     collects('everything if its scope ends', () {
       final payload = _Payload();
       final screen = app.own(Scope());
-      screen.own(held()).addListener(() => payload.use(null));
+      final fact = screen.fact(0)..addListener(() => payload.use(null));
+      kept.add(fact);
       screen.dispose();
       return payload;
     });

@@ -37,8 +37,9 @@ void main() {
 the scope removes the connections it owns.
 
 A fact that nobody refers to needs no disposal. If something may still hold it,
-call `fact.dispose()` or let a scope do it with `scope.own(Fact(0))`. The fact
-then keeps its value, forgets all listeners and accepts no more writes.
+call `fact.dispose()` or create it with `scope.fact(0)`, and the scope will do
+it. The fact then keeps its value, forgets all listeners and accepts no more
+writes.
 
 ## Asynchronous work
 

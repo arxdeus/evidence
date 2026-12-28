@@ -16,12 +16,15 @@ import 'package:listen/listen.dart';
 ///
 /// The fields are `late`, because an initializer cannot use `this` otherwise.
 extension Factories on Scope {
-  /// Creates a [Fact] that starts with [initial].
+  /// Creates a [Fact] that starts with [initial] and that this scope disposes.
+  ///
+  /// The scope refers to the fact until then. Use [Fact.new] for a fact that
+  /// lives longer than the scope or much shorter.
   Fact<T> fact<T>(
     T initial, {
     String? label,
     bool Function(T, T)? equality,
-  }) => Fact(initial, label: label, equality: equality);
+  }) => own(Fact(initial, label: label, equality: equality));
 
   /// Creates a value computed by [compute]. See [Fact.derived].
   ValueListenable<T> derived<T>(

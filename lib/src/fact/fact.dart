@@ -246,8 +246,9 @@ final class Fact<T> extends FactNode<T> with Ownable implements Disposable {
   /// Writing is a mistake: it fails an assertion in debug builds and does
   /// nothing in release builds.
   ///
-  /// To dispose it together with a scope, use `scope.own(fact)`. A scope that
-  /// listens to this fact refers to it until that scope ends.
+  /// A scope disposes the facts that it has created with `scope.fact` or got
+  /// through [Scope.own]. A scope that only listens to this fact refers to it
+  /// until that scope ends.
   @override
   void dispose() {
     leaveOwners();
