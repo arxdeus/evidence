@@ -1,4 +1,4 @@
-## Unreleased
+## 1.1.0
 
 - Add `Fact.dispose`, which is optional. It turns the fact into a constant that
   has no listeners. `Scope.own` accepts facts now.

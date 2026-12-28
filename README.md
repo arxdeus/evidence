@@ -107,7 +107,7 @@ Cancellation is cooperative. A task may already have started, so check
 `context.isActive` after awaiting work and before applying the result.
 The tasks of a pipeline created with `scope.pipeline` also become inactive when
 the scope ends.
-The [search example](https://github.com/arxdeus/evidence/blob/v1.0.0/example/evidence_example.dart)
+The [search example](https://github.com/arxdeus/evidence/blob/v1.1.0/example/evidence_example.dart)
 uses `restartable()` to keep older responses from replacing newer results.
 
 ## Debugging
