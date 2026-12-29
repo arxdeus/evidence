@@ -3,6 +3,7 @@ import 'dart:collection';
 
 import 'package:evidence/src/scope.dart';
 import 'package:evidence/src/subscription.dart';
+import 'package:meta/meta.dart';
 
 part 'task_queue.dart';
 
@@ -32,8 +33,10 @@ final class Pipeline with Ownable implements Disposable {
   /// [PipelineEventContext.isActive] before applying side effects.
   ///
   /// After [dispose], the task runs at once with an inactive context. A forced
-  /// disposal skips tasks that are still queued: they return null if [R]
-  /// allows it and fail with [PipelineCancelled] otherwise.
+  /// disposal skips tasks that are still queued, and `droppable` skips those
+  /// submitted while another one runs. A skipped task is never called: it
+  /// returns null if [R] allows it and fails with [PipelineCancelled]
+  /// otherwise.
   Future<R> run<R>(Future<R> Function(PipelineEventContext context) task) {
     // Not a sync completer: the caller must continue after the transformer has
     // heard that this task is done. Otherwise `droppable` would drop a task
@@ -91,6 +94,9 @@ abstract final class PipelineEventContext {
 /// inactive. The built-in strategies are `sequential`, `concurrent`,
 /// `droppable` and `restartable`.
 ///
+/// An event that never starts leaves the caller of [Pipeline.run] waiting, so
+/// use `droppable` to skip events: it answers the caller.
+///
 /// ```dart
 /// // Runs tasks one at a time, starting each after a short delay.
 /// Stream<R> delayed<E, R>(
@@ -110,9 +116,17 @@ typedef EventTransformer<E, R> =
 /// Creates the stream of results for a single event.
 typedef EventMapper<E, R> = Stream<R> Function(E event);
 
-/// Reports that a queued task was discarded before it started.
+/// An event whose caller waits for an answer even if it is never processed.
+@internal
+abstract interface class Discardable {
+  /// Answers the caller without processing the event.
+  void discard();
+}
+
+/// Reports that a task was discarded before it started.
 ///
-/// Happens on a forced disposal, or if a custom transformer ends early.
+/// Happens if `droppable` drops it, on a forced disposal, or if a custom
+/// transformer ends early.
 ///
 /// Only tasks with a non-nullable result fail with it. Others return null.
 final class PipelineCancelled implements Exception {

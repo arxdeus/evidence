@@ -10,10 +10,10 @@ EventTransformer<E, R> sequential<E, R>() =>
 EventTransformer<E, R> concurrent<E, R>() =>
     (source, process) => _Concurrent(source, process).results;
 
-/// Cancels new events while an earlier one is still running.
+/// Drops new events while an earlier one is still running.
 ///
-/// A dropped task still runs up to its first `await`, and its context becomes
-/// inactive there.
+/// A dropped task is never called. Its caller gets null, or a
+/// [PipelineCancelled] if the result cannot be null.
 EventTransformer<E, R> droppable<E, R>() =>
     (source, process) => _Droppable(source, process).results;
 
@@ -136,8 +136,11 @@ final class _Droppable<E, R> extends _Exclusive<E, R> {
   void _handleEvent(E event) {
     if (_current == null) {
       _current = _start(event)?..onDone(_handleCurrentDone);
+    } else if (event case final Discardable task) {
+      task.discard();
     } else {
-      // Starting the task lets its caller get a result.
+      // A custom transformer has wrapped the task. Only starting it lets its
+      // caller get a result.
       unawaited(_start(event)?.cancel());
     }
   }

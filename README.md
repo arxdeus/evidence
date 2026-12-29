@@ -101,10 +101,12 @@ Use a `Pipeline` to decide what happens when another task arrives:
 | `sequential()` | Run tasks in arrival order, one at a time. |
 | `concurrent()` | Run tasks independently. |
 | `restartable()` | Mark the previous task inactive when a new one starts. |
-| `droppable()` | Mark new tasks inactive while another task is running. |
+| `droppable()` | Skip new tasks while another task is running. |
 
 Cancellation is cooperative. A task may already have started, so check
 `context.isActive` after awaiting work and before applying the result.
+A task skipped by `droppable()` is never called: `run` returns `null`, or throws
+`PipelineCancelled` if the type of the result does not allow `null`.
 The tasks of a pipeline created with `scope.pipeline` also become inactive when
 the scope ends.
 The [search example](https://github.com/arxdeus/evidence/blob/v1.1.0/example/evidence_example.dart)

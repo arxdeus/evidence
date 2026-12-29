@@ -1,3 +1,10 @@
+## Unreleased
+
+- Fix `droppable`: a task submitted while another one runs is no longer called.
+  It used to run up to its first `await`, so a double tap could send a request
+  twice. `Pipeline.run` now returns `null` for such a task, or fails with
+  `PipelineCancelled` if the type of the result does not allow `null`.
+
 ## 1.1.0
 
 - Add `Fact.dispose`, which is optional. It turns the fact into a constant that

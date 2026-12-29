@@ -156,7 +156,7 @@ final class _TaskContext implements PipelineEventContext {
 }
 
 /// One submitted task.
-final class _Task {
+final class _Task implements Discardable {
   _Task(
     this._body,
     this._caller,
@@ -195,7 +195,8 @@ final class _Task {
     }
   }
 
-  /// Settles a queued task without invoking it.
+  /// Settles a task that has not started without invoking it.
+  @override
   void discard() {
     context.cancel();
     if (_caller.isCompleted) return;

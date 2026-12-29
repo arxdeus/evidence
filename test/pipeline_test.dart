@@ -74,26 +74,59 @@ void main() {
       expect(await results, ['a', 'b']);
     });
 
-    test('droppable deactivates tasks submitted while one runs', () async {
+    test('droppable never calls tasks submitted while one runs', () async {
       final tasks = start(droppable());
       final first = tasks.run('a');
+      // Without a pause as well: a double tap comes before the first `await`.
+      expect(await tasks.run('b'), isNull);
       await turn();
-      // A dropped task still starts and supplies its own outcome.
-      final dropped = tasks.run('b');
-      await turn();
-      expect(tasks.log, ['+a', '+b']);
-      expect((tasks.isActive('a'), tasks.isActive('b')), (true, false));
-      await tasks.finish('b');
-      expect(await dropped, 'b');
+      expect(await tasks.run('c'), isNull);
+      expect(tasks.log, ['+a']);
       expect(tasks.isActive('a'), isTrue);
 
       await tasks.finish('a');
       expect(await first, 'a');
-      final next = tasks.run('c');
+      final next = tasks.run('d');
       await turn();
-      expect(tasks.isActive('c'), isTrue);
-      await tasks.finish('c');
-      expect(await next, 'c');
+      expect(tasks.isActive('d'), isTrue);
+      await tasks.finish('d');
+      expect(await next, 'd');
+    });
+
+    test('droppable has no result for a task that cannot be null', () async {
+      final pipeline = Pipeline(transformer: droppable());
+      final gate = Completer<int>();
+      final first = pipeline.run((_) => gate.future);
+      await expectLater(
+        pipeline.run((_) async => 2),
+        throwsA(isA<PipelineCancelled>()),
+      );
+      // Nobody awaits this one, so its error must not reach the zone.
+      unawaited(pipeline.run((_) async => 3));
+      await turn();
+      expect(errors, isEmpty);
+
+      final disposal = pipeline.dispose(force: false);
+      gate.complete(1);
+      await disposal;
+      expect(await first, 1);
+    });
+
+    test('droppable answers the caller of a wrapped task too', () async {
+      final tasks = start(
+        (source, process) => droppable<List<Object?>, Object?>()(
+          source.map((task) => [task]),
+          (event) => process(event.single),
+        ),
+      );
+      final first = tasks.run('a');
+      await turn();
+      final dropped = tasks.run('b');
+      await turn();
+      expect((tasks.isActive('a'), tasks.isActive('b')), (true, false));
+      await tasks.finish('b');
+      await tasks.finish('a');
+      expect([await first, await dropped], ['a', 'b']);
     });
 
     test('restartable deactivates the task it replaces', () async {
