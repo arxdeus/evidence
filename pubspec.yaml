@@ -1,6 +1,6 @@
 name: evidence
 description: Reactive state for Dart with writable facts, derived values, events, scoped subscriptions and async pipelines.
-version: 1.1.0
+version: 1.1.1
 repository: https://github.com/arxdeus/evidence
 issue_tracker: https://github.com/arxdeus/evidence/issues
 topics:

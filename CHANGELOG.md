@@ -1,4 +1,4 @@
-## Unreleased
+## 1.1.1
 
 - Fix `droppable`: a task submitted while another one runs is no longer called.
   It used to run up to its first `await`, so a double tap could send a request

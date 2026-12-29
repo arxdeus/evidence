@@ -109,7 +109,7 @@ A task skipped by `droppable()` is never called: `run` returns `null`, or throws
 `PipelineCancelled` if the type of the result does not allow `null`.
 The tasks of a pipeline created with `scope.pipeline` also become inactive when
 the scope ends.
-The [search example](https://github.com/arxdeus/evidence/blob/v1.1.0/example/evidence_example.dart)
+The [search example](https://github.com/arxdeus/evidence/blob/v1.1.1/example/evidence_example.dart)
 uses `restartable()` to keep older responses from replacing newer results.
 
 ## Debugging
